@@ -1,0 +1,162 @@
+// api/db.mjs — Turso (cloud SQLite) persistence layer
+
+import { createClient } from '@libsql/client';
+
+const db = createClient({
+  url:       process.env.TURSO_URL,
+  authToken: process.env.TURSO_TOKEN,
+});
+
+// Create tables if they don't already exist
+await db.executeMultiple(`
+  CREATE TABLE IF NOT EXISTS users (
+    id          INTEGER PRIMARY KEY,
+    steam_id    TEXT UNIQUE,
+    name        TEXT,
+    avatar      TEXT,
+    profile_url TEXT,
+    created_at  DATETIME DEFAULT CURRENT_TIMESTAMP
+  );
+
+  CREATE TABLE IF NOT EXISTS library (
+    id            TEXT PRIMARY KEY,
+    user_steam_id TEXT,
+    rawg_id       TEXT,
+    title         TEXT NOT NULL,
+    background    TEXT,
+    genres        TEXT,
+    hours         INTEGER DEFAULT 0,
+    rating        INTEGER DEFAULT 0,
+    source        TEXT,
+    appid         INTEGER,
+    is_non_game   INTEGER DEFAULT 0,
+    created_at    DATETIME DEFAULT CURRENT_TIMESTAMP
+  );
+
+  CREATE TABLE IF NOT EXISTS preferences (
+    id            INTEGER PRIMARY KEY,
+    user_steam_id TEXT,
+    genre_slugs   TEXT,
+    play_styles   TEXT,
+    updated_at    DATETIME DEFAULT CURRENT_TIMESTAMP
+  );
+`);
+
+export async function saveUser(profile) {
+  await db.execute({
+    sql: `
+      INSERT INTO users (steam_id, name, avatar, profile_url)
+      VALUES (:steam_id, :name, :avatar, :profile_url)
+      ON CONFLICT(steam_id) DO UPDATE SET
+        name        = excluded.name,
+        avatar      = excluded.avatar,
+        profile_url = excluded.profile_url
+    `,
+    args: {
+      steam_id:    profile.steamid,
+      name:        profile.name,
+      avatar:      profile.avatar,
+      profile_url: profile.profileUrl ?? profile.profile_url ?? null,
+    },
+  });
+}
+
+export async function saveLibrary(steamId, libraryArray) {
+  // Turso doesn't support multi-statement transactions in a single execute call,
+  // so we batch with individual statements inside a transaction
+  const statements = libraryArray.map((g) => ({
+    sql: `
+      INSERT INTO library (id, user_steam_id, rawg_id, title, background, genres, hours, rating, source, appid, is_non_game)
+      VALUES (:id, :user_steam_id, :rawg_id, :title, :background, :genres, :hours, :rating, :source, :appid, :is_non_game)
+      ON CONFLICT(id) DO UPDATE SET
+        rawg_id     = excluded.rawg_id,
+        title       = excluded.title,
+        background  = excluded.background,
+        genres      = excluded.genres,
+        hours       = excluded.hours,
+        rating      = excluded.rating,
+        source      = excluded.source,
+        appid       = excluded.appid,
+        is_non_game = excluded.is_non_game
+    `,
+    args: {
+      id:            g.id,
+      user_steam_id: steamId,
+      rawg_id:       g.rawgId ?? null,
+      title:         g.title,
+      background:    g.background ?? null,
+      genres:        JSON.stringify(g.genres ?? []),
+      hours:         g.hours ?? 0,
+      rating:        g.rating ?? 0,
+      source:        g.source ?? null,
+      appid:         g.appid ?? null,
+      is_non_game:   g.isNonGame ? 1 : 0,
+    },
+  }));
+
+  await db.batch(statements, 'write');
+}
+
+export async function savePreferences(steamId, preferences) {
+  const result = await db.execute({
+    sql:  'SELECT id FROM preferences WHERE user_steam_id = ?',
+    args: [steamId],
+  });
+
+  if (result.rows.length > 0) {
+    await db.execute({
+      sql: `
+        UPDATE preferences
+        SET genre_slugs = ?, play_styles = ?, updated_at = CURRENT_TIMESTAMP
+        WHERE user_steam_id = ?
+      `,
+      args: [
+        JSON.stringify(preferences.genreSlugs ?? []),
+        JSON.stringify(preferences.playStyles  ?? []),
+        steamId,
+      ],
+    });
+  } else {
+    await db.execute({
+      sql:  'INSERT INTO preferences (user_steam_id, genre_slugs, play_styles) VALUES (?, ?, ?)',
+      args: [
+        steamId,
+        JSON.stringify(preferences.genreSlugs ?? []),
+        JSON.stringify(preferences.playStyles  ?? []),
+      ],
+    });
+  }
+}
+
+export async function getFullState(steamId) {
+  const [userRes, libraryRes, prefRes] = await Promise.all([
+    db.execute({ sql: 'SELECT * FROM users WHERE steam_id = ?',                              args: [steamId] }),
+    db.execute({ sql: 'SELECT * FROM library WHERE user_steam_id = ? ORDER BY created_at',   args: [steamId] }),
+    db.execute({ sql: 'SELECT * FROM preferences WHERE user_steam_id = ?',                   args: [steamId] }),
+  ]);
+
+  const user = userRes.rows[0] ?? null;
+
+  const library = libraryRes.rows.map((g) => ({
+    id:         g.id,
+    rawgId:     g.rawg_id,
+    title:      g.title,
+    background: g.background,
+    genres:     JSON.parse(g.genres ?? '[]'),
+    hours:      g.hours,
+    rating:     g.rating,
+    source:     g.source,
+    appid:      g.appid,
+    isNonGame:  g.is_non_game === 1,
+  }));
+
+  const prefRow = prefRes.rows[0];
+  const preferences = prefRow
+    ? {
+        genreSlugs: JSON.parse(prefRow.genre_slugs ?? '[]'),
+        playStyles:  JSON.parse(prefRow.play_styles  ?? '[]'),
+      }
+    : { genreSlugs: [], playStyles: [] };
+
+  return { user, library, preferences };
+}
