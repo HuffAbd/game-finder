@@ -4,8 +4,8 @@ import { saveUser, saveLibrary, savePreferences, getFullState } from './db.mjs';
 
 const STEAM_API   = "https://api.steampowered.com";
 const STEAM_STORE = "https://store.steampowered.com/api";
-const STEAM_KEY   = process.env.STEAM_API; // Your Steam Web API key from environment variables
-v
+const STEAM_KEY   = process.env.STEAM_API; // Steam Web API key from environment variables
+
 
 export default async function handler(req, res) {
   res.setHeader("Access-Control-Allow-Origin", "*");
@@ -65,7 +65,7 @@ export default async function handler(req, res) {
         return res.status(200).json({ found: false });
       }
 
-      const d = app.data;
+      const d = app.data; 
 
       // Map Steam genres to slug-like strings
       const genres = (d.genres ?? []).map((g) =>
