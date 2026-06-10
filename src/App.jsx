@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, useRef } from "react";
 // api keys
-const RAWG_KEY = import.meta.env.VITE_RAWG_KEY;  // Your RAWG API key from environment variables
-const GEMINI_KEY = import.meta.env.VITE_GEMINI_KEY; // Your Google Cloud API key with access to Gemini from environment variables
+const RAWG_KEY = import.meta.env.VITE_RAWG_KEY;  // RAWG API key from environment variables
+const GEMINI_KEY = import.meta.env.VITE_GEMINI_KEY; // Google Cloud API key with access to Gemini from environment variables
 const STEAM_PROXY = "https://game-finder-weld.vercel.app";
 
 // rawg — game search, genres, cover art
