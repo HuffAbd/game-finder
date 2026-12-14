@@ -149,6 +149,28 @@ function fuzzyScore(a, b) {
   return union === 0 ? 0 : intersection / union;
 }
 
+// look up a game directly on Steam Store to get its real appid even if RAWG misses it
+async function steamSearchOne(title) {
+  const cleaned = cleanSearchTitle(title);
+  if (!cleaned) return null;
+  try {
+    const data = await steamProxy({ action: "storesearch", term: cleaned });
+    const items = data.items ?? [];
+    if (!items.length) return null;
+    // pick the closest title match
+    let best = null;
+    let bestScore = 0;
+    for (const item of items) {
+      const score = fuzzyScore(cleaned, item.name);
+      if (score > bestScore) {
+        bestScore = score;
+        best = item;
+      }
+    }
+    return bestScore >= 0.6 ? best : null;
+  } catch { return null; }
+}
+
 // batch-fetch steam metadata (20 appids per request) and fall back to rawg only when needed
 async function fetchSteamBatchDetails(appids) {
   const results = {};
@@ -372,17 +394,36 @@ export default function App() {
       const clean = raw.replace(/```json|```/g, "").trim();
       const suggestions = JSON.parse(clean);
 
-      // look each title up on rawg, then get the steam appid for the cdn thumbnail
-      // reject the rawg match if the title doesn't fuzzy-match closely enough (same check as library enrichment)
-      const enriched = await Promise.all(
+      // look up each title on Steam Store + RAWG in parallel so we always get real art, appid & genres
+      const initial = await Promise.all(
         suggestions.map(async (s, i) => {
-          await new Promise((r) => setTimeout(r, i * 200)); /* don't hammer rawg all at once */
-          const rawgResult = await rawgSearchOne(s.title);
-          const rawgData = rawgResult && fuzzyScore(s.title, rawgResult.name) >= 0.6 ? rawgResult : null;
-          const appid = rawgData?.id ? await getSteamAppid(rawgData.id) : null;
+          await new Promise((r) => setTimeout(r, i * 150));
+          const [steamMatch, rawgResult] = await Promise.all([
+            steamSearchOne(s.title),
+            rawgSearchOne(s.title),
+          ]);
+          const rawgData = rawgResult && fuzzyScore(cleanSearchTitle(s.title), rawgResult.name) >= 0.6
+            ? rawgResult
+            : null;
+          const appid = steamMatch?.appid
+            ? String(steamMatch.appid)
+            : (rawgData?.id ? await getSteamAppid(rawgData.id) : null);
           return { ...s, id: uid(), rawgData, appid };
         })
       );
+
+      // fetch live Steam Store header_image + genres for all matched appids in 1 batch request
+      const matchedAppids = initial.map((r) => r.appid).filter(Boolean);
+      const steamDetails = matchedAppids.length ? await fetchSteamBatchDetails(matchedAppids) : {};
+      const enriched = initial.map((rec) => {
+        const s = rec.appid ? steamDetails[rec.appid] : null;
+        const steamData = s?.found ? s : null;
+        return {
+          ...rec,
+          steamHeader: steamData?.background ?? null,
+          steamGenres: steamData?.genres ?? [],
+        };
+      });
 
       setAiRecs(enriched);
       setAiLastRun(new Date().toISOString());
@@ -530,16 +571,14 @@ export default function App() {
 
         {/* top bar */}
         <div className="flex items-center justify-between flex-wrap gap-3">
-          <div className="flex items-center gap-3">
-            <div className="h-10 w-10 rounded-xl bg-purple-600/80 grid place-items-center text-xl">🎮</div>
-            <div>
-              <h1 className="text-xl font-bold tracking-tight">Recommend Me A Game</h1>
-              <p className="text-xs text-white/50">
-                AI-Powered · RAWG
-                {steamProfile && <span className="text-blue-400"> · {steamProfile.name}</span>}
-                {" "}· {library.length} games · {ratedCount} rated
-              </p>
-            </div>
+          <div>
+            <h1 className="sr-only">Game Finder</h1>
+            <img src="/logo-full.png" alt="Game Finder" className="h-9 sm:h-10 w-auto object-contain" />
+            <p className="text-xs text-white/50 mt-1">
+              AI-Powered · Steam &amp; RAWG
+              {steamProfile && <span className="text-blue-400"> · {steamProfile.name}</span>}
+              {" "}· {library.length} games · {ratedCount} rated
+            </p>
           </div>
           {steamProfile?.avatar && (
             <img src={steamProfile.avatar} alt={steamProfile.name} className="h-8 w-8 rounded-full border border-blue-500/50" />
@@ -716,31 +755,36 @@ function AiRecCard({ rec, inLibrary, onAdd }) {
     ? `https://store.steampowered.com/app/${rec.appid}`
     : `https://store.steampowered.com/search/?term=${encodeURIComponent(rec.title)}`;
 
+  const genreLabels = g?.genres?.length
+    ? g.genres.slice(0, 3).map((x) => x.name)
+    : (rec.steamGenres ?? []).slice(0, 3).map((slug) =>
+        slug.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())
+      );
+
   return (
     <div className="group rounded-2xl bg-black/30 border border-white/10 overflow-hidden hover:border-white/20 transition">
-      <div className="flex gap-0">
+      <div className="flex flex-col sm:flex-row sm:items-center gap-0 sm:gap-4 sm:p-4">
         {/* thumbnail, links to steam */}
-        <a href={steamUrl} target="_blank" rel="noopener noreferrer" className="relative w-28 sm:w-36 shrink-0 overflow-hidden">
+        <a href={steamUrl} target="_blank" rel="noopener noreferrer" className="relative w-full sm:w-56 aspect-[460/215] shrink-0 overflow-hidden sm:rounded-xl">
           <GameImage
-            src={rec.appid ? steamHeaderUrl(rec.appid) : g?.background_image}
+            src={rec.steamHeader || (rec.appid ? steamHeaderUrl(rec.appid) : g?.background_image)}
             appid={rec.appid}
             fallbackSrc={g?.background_image}
             alt={rec.title}
             className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-            placeholderClassName="w-full h-full min-h-25 bg-white/5 flex items-center justify-center text-3xl"
+            placeholderClassName="w-full h-full bg-white/5 flex items-center justify-center text-3xl"
           />
-          <div className="absolute inset-0 bg-linear-to-r from-transparent to-black/60" />
         </a>
 
         {/* title, genres, reason, tags */}
-        <div className="flex-1 p-4 min-w-0">
+        <div className="flex-1 p-4 sm:p-0 min-w-0">
           <div className="flex items-start justify-between gap-2 flex-wrap">
             <div className="min-w-0">
               <a href={steamUrl} target="_blank" rel="noopener noreferrer"
                 className="font-bold text-base leading-tight hover:text-purple-300 transition"
               >{rec.title}</a>
               <div className="flex items-center gap-2 mt-1 flex-wrap">
-                {g && <span className="text-xs text-white/40">{(g.genres ?? []).slice(0, 3).map((x) => x.name).join(" · ")}</span>}
+                {genreLabels.length > 0 && <span className="text-xs text-white/40">{genreLabels.join(" · ")}</span>}
                 {rec.confidence === "high" && (
                   <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-green-500/20 border border-green-400/30 text-green-300">Strong match</span>
                 )}

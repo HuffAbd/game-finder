@@ -132,6 +132,23 @@ export default async function handler(req, res) {
       return res.status(200).json({ results });
     }
 
+    // ── Search Steam Store by title → appid + image ──────────────────────────
+    if (action === "storesearch") {
+      const term = String(req.query.term ?? "").trim().slice(0, 100);
+      if (!term) return res.status(400).json({ error: "Missing term param" });
+
+      const data = await fetchJSON(
+        `${STEAM_STORE}/storesearch/?term=${encodeURIComponent(term)}&l=english&cc=US`
+      );
+      const items = (data?.items ?? []).slice(0, 5).map((item) => ({
+        appid: item.id,
+        name: item.name,
+        tiny_image: item.tiny_image,
+      }));
+      res.setHeader("Cache-Control", "public, s-maxage=86400, stale-while-revalidate=604800");
+      return res.status(200).json({ items });
+    }
+
     // ── Get player profile ────────────────────────────────────────────────────
     if (action === "profile") {
       if (!STEAM_KEY) return res.status(500).json({ error: "STEAM_API is not configured" });
