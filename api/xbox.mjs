@@ -62,31 +62,50 @@ export default async function handler(req, res) {
       const variants = gt.includes("#") ? [gt, gt.replace("#", "")] : [gt];
       let profile = null;
       let authFailed = false;
+      let lastStatus = null;
+      let lastDetail = "";
+
       for (const candidate of variants) {
+        const enc = encodeURIComponent(candidate);
         for (const url of [
-          `${XBL_BASE}/search/${encodeURIComponent(candidate)}`,
-          `${XBL_BASE}/friends/search?gt=${encodeURIComponent(candidate)}`,
+          `${XBL_BASE}/search/${enc}`,
+          `${XBL_BASE}/friends/search?gt=${enc}`,
+          `https://api.xbl.io/v2/player/gamertag/${enc}`,
         ]) {
-          const r = await fetch(url, { headers });
-          if (r.status === 401 || r.status === 403) {
-            authFailed = true;
-            continue;
-          }
-          if (!r.ok) continue;
-          const data = await r.json().catch(() => null);
-          const parsed = extractXboxProfile(data, gt);
-          if (parsed) {
-            profile = parsed;
-            break;
+          try {
+            const r = await fetch(url, { headers });
+            lastStatus = r.status;
+            if (r.status === 401 || r.status === 403) {
+              authFailed = true;
+              continue;
+            }
+            const text = await r.text();
+            if (!r.ok) {
+              lastDetail = text.slice(0, 120);
+              continue;
+            }
+            const data = JSON.parse(text);
+            const parsed = extractXboxProfile(data, gt);
+            if (parsed) {
+              profile = parsed;
+              break;
+            }
+            lastDetail = `Unexpected shape: ${Object.keys(data ?? {}).join(",")}`;
+          } catch (e) {
+            lastDetail = e.message || "fetch error";
           }
         }
         if (profile) break;
       }
+
       if (!profile) {
+        console.warn("Xbox profile lookup failed:", { gt, authFailed, lastStatus, lastDetail });
         if (authFailed) {
-          return res.status(502).json({ error: "OpenXBL rejected the API key. Double-check XBL_API_KEY in Vercel." });
+          return res.status(502).json({ error: "OpenXBL rejected the API key (401/403). Double-check XBL_API_KEY in Vercel." });
         }
-        return res.status(404).json({ error: "Xbox Gamertag not found. Check spelling (try with or without spaces/#)." });
+        return res.status(404).json({
+          error: `Xbox Gamertag not found (OpenXBL ${lastStatus ?? "error"}: ${lastDetail || "no match"}).`,
+        });
       }
       return res.status(200).json(profile);
     }
