@@ -485,7 +485,7 @@ function AiRecommendationsTab({ recs, loading, error, lastRun, library, ratedCou
         <div>
           <h2 className="text-lg font-bold flex items-center gap-2">
             🤖 AI Game Recommendations
-            <span className="text-xs font-normal px-2 py-0.5 rounded-full bg-purple-500/20 border border-purple-400/30 text-purple-300">Gemini 2.5 Flash</span>
+            <span className="text-xs font-normal px-2 py-0.5 rounded-full bg-purple-500/20 border border-purple-400/30 text-purple-300">Gemini 3.5 Flash</span>
           </h2>
           <p className="text-sm text-white/50 mt-1">
             {ratedCount > 0
