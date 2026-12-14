@@ -140,11 +140,14 @@ export default async function handler(req, res) {
       const data = await fetchJSON(
         `${STEAM_STORE}/storesearch/?term=${encodeURIComponent(term)}&l=english&cc=US`
       );
-      const items = (data?.items ?? []).slice(0, 5).map((item) => ({
-        appid: item.id,
-        name: item.name,
-        tiny_image: item.tiny_image,
-      }));
+      const items = (data?.items ?? [])
+        .filter((item) => !item.type || item.type === "app")
+        .slice(0, 10)
+        .map((item) => ({
+          appid: item.id,
+          name: item.name,
+          tiny_image: item.tiny_image,
+        }));
       res.setHeader("Cache-Control", "public, s-maxage=86400, stale-while-revalidate=604800");
       return res.status(200).json({ items });
     }

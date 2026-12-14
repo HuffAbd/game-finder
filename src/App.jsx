@@ -153,15 +153,17 @@ function fuzzyScore(a, b) {
 async function steamSearchOne(title) {
   const cleaned = cleanSearchTitle(title);
   if (!cleaned) return null;
+  const targetCanon = canonicalTitle(cleaned);
   try {
     const data = await steamProxy({ action: "storesearch", term: cleaned });
     const items = data.items ?? [];
     if (!items.length) return null;
-    // pick the closest title match
+    // pick the closest title match (preferring exact canonical match)
     let best = null;
     let bestScore = 0;
     for (const item of items) {
-      const score = fuzzyScore(cleaned, item.name);
+      const itemClean = cleanSearchTitle(item.name);
+      const score = canonicalTitle(itemClean) === targetCanon ? 1.0 : fuzzyScore(cleaned, itemClean);
       if (score > bestScore) {
         bestScore = score;
         best = item;
@@ -377,6 +379,52 @@ export default function App() {
   useEffect(() => {
     fetchGenres().then((g) => { setRawgGenres(g); setGenresLoaded(true); }).catch(() => {});
   }, []);
+
+  // auto-hydrate any saved AI recommendations that are missing a Steam appid or live header image
+  useEffect(() => {
+    const missing = aiRecs.filter((r) => !r.appid || !r.steamHeader);
+    if (!missing.length) return;
+    let cancelled = false;
+    (async () => {
+      const resolved = await Promise.all(
+        missing.map(async (rec, i) => {
+          await new Promise((r) => setTimeout(r, i * 120));
+          let appid = rec.appid;
+          if (!appid) {
+            const steamMatch = await steamSearchOne(rec.title);
+            if (steamMatch?.appid) appid = String(steamMatch.appid);
+          }
+          return { id: rec.id, appid };
+        })
+      );
+      if (cancelled) return;
+      const appids = resolved.map((r) => r.appid).filter(Boolean);
+      const details = appids.length ? await fetchSteamBatchDetails(appids) : {};
+      if (cancelled) return;
+      const byId = new Map(
+        resolved.map(({ id, appid }) => {
+          const s = appid ? details[appid] : null;
+          const steamData = s?.found ? s : null;
+          return [id, {
+            appid: appid ?? null,
+            steamHeader: steamData?.background ?? null,
+            steamGenres: steamData?.genres ?? [],
+          }];
+        })
+      );
+      setAiRecs((prev) => prev.map((rec) => {
+        const patch = byId.get(rec.id);
+        if (!patch) return rec;
+        return {
+          ...rec,
+          appid: patch.appid ?? rec.appid,
+          steamHeader: patch.steamHeader ?? rec.steamHeader,
+          steamGenres: patch.steamGenres.length ? patch.steamGenres : (rec.steamGenres ?? []),
+        };
+      }));
+    })();
+    return () => { cancelled = true; };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // build prompt → call gemini → attach rawg data to each result
   async function generateAiRecs() {

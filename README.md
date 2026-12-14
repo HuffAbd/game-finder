@@ -1,101 +1,131 @@
-# Recommend Me A Game
+<p align="center">
+  <img src="public/logo-full.png" alt="Game Finder" height="64" />
+</p>
 
-## Overview
+<p align="center">
+  <strong>AI-powered video game recommendations tailored to your Steam library, playtime, ratings, and taste.</strong>
+</p>
 
-**Recommend Me A Game** is a web-based game recommendation application developed as part of my honours project. The aim of the project is to provide personalised video game recommendations based on a user’s existing gaming history and preferences.
-
-The application allows users to either:
-
-- connect their **Steam account** to import owned games and playtime data, or
-- **manually add games** to their library
-
-The system then analyses the user’s library, ratings, playtime, genres, and stated preferences to generate tailored recommendations using AI.
+<p align="center">
+  <a href="https://game-finder-weld.vercel.app/">Live Demo</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#tech-stack">Tech Stack</a> ·
+  <a href="#getting-started">Getting Started</a> ·
+  <a href="#deployment">Deployment</a>
+</p>
 
 ---
 
 ## Features
 
-- Import games from a Steam library
-- Manually add games to a personal library
-- Rate games and log hours played
-- Select favourite genres and play styles
-- Generate personalised recommendations using AI
-- View recommendation reasons and confidence levels
-- Store user library and preferences between sessions
-- Enrich game metadata using external game data sources
+- **AI-Powered Recommendations (Gemini 3.5 Flash):** Analyses your rated games, high-playtime titles, genres, and play styles to suggest 10 personalised games with tailored explanations, tags, and confidence indicators.
+- **Steam Library Import & Sync:** Connect any public Steam profile via vanity URL or 17-digit SteamID64 to import owned games and playtime, with automatic edition deduplication (e.g., merging base + Enhanced/Definitive editions) and live Steam Store cover art.
+- **Manual Search & Tracking:** Search RAWG's database of 500k+ titles, add games manually, rate them 1–5 stars, edit hours played, and filter/sort your library.
+- **Cloud & Local Persistence:** Saves your library and preferences to **Turso (libSQL)** when connected to Steam, with instant `localStorage` fallback.
+- **Secure Serverless Architecture:** All third-party API keys (`Gemini`, `RAWG`, `Steam`, `Turso`) live strictly server-side inside Vercel Serverless Functions with origin-restricted CORS, input validation, and per-IP rate limiting — zero keys are exposed in the client bundle.
 
 ---
 
-## Technologies Used
+## Tech Stack
 
-This project was built using:
-
-- **React**
-- **Vite**
-- **Tailwind CSS**
-- **JavaScript (ES Modules)**
-- **RAWG API** for game search, genres, and metadata
-- **Steam Web API / Steam Store API** for Steam profile and owned games
-- **Google Gemini API** for AI-generated recommendations
-- **Turso / libSQL** for persistence
-- **Vercel serverless functions** for backend API handling
+- **Frontend:** React 19, Vite 7, Tailwind CSS 4
+- **Backend:** Vercel Serverless Functions (`api/gemini.mjs`, `api/rawg.mjs`, `api/steam.mjs`, `api/db.mjs`, `api/_security.mjs`)
+- **AI:** Google Gemini API (`gemini-3.5-flash`)
+- **Game Data:** Steam Web API, Steam Store API, RAWG API
+- **Database:** Turso (`@libsql/client`)
 
 ---
 
-## How It Works
+## Project Structure
 
-The application collects information about the user’s game library, including:
-
-- games they own
-- hours played
-- ratings given by the user
-- genre preferences
-- preferred play styles
-
-This data is then used to build a prompt for the AI recommendation system, which generates a list of suggested games along with reasons why each title matches the user’s gaming taste.
+```text
+game-finder/
+├── api/
+│   ├── _security.mjs   # Shared CORS allowlist, security headers & rate limiting
+│   ├── db.mjs          # Turso (libSQL) persistence & edition deduplication
+│   ├── gemini.mjs      # Server-side Gemini 3.5 Flash proxy
+│   ├── rawg.mjs        # Server-side RAWG proxy with edge caching
+│   └── steam.mjs       # Steam Web/Store API proxy & state sync endpoints
+├── public/
+│   ├── logo-full.png   # Wordmark lockup
+│   └── logo-icon.png   # Favicon / app icon
+├── src/
+│   ├── App.jsx         # Main React application
+│   ├── index.css       # Tailwind CSS entry
+│   └── main.jsx        # React root
+├── index.html
+├── vercel.json         # HTTP security headers
+└── package.json
+```
 
 ---
 
-## Installation and Running the Project
+## Getting Started
 
 ### Prerequisites
 
-Before running the project, make sure you have the following installed:
+- **Node.js** 18+ and **npm**
+- **Vercel CLI** (`npm i -g vercel`) — required locally to run the `/api/*` serverless functions alongside Vite
+- API keys for [Google AI Studio (Gemini)](https://aistudio.google.com/), [RAWG](https://rawg.io/apidocs), [Steam Web API](https://steamcommunity.com/dev/apikey), and a [Turso](https://turso.tech/) database
 
-- **Node.js**
-- **npm**
+### 1. Clone & Install
 
-### Steps
+```bash
+git clone https://github.com/HuffAbd/game-finder.git
+cd game-finder
+npm install
+```
 
-1. Open **PowerShell** or **Command Prompt** as administrator 
-2. Navigate to the project folder using `cd`
-3. Run `npm install` to install the required dependencies
-4. Run `npm run dev` to the development server
-5. Vite will provide a local development link in the terminal, usually something similar to `http://localhost:5173/`
-6. Open that link in your browser to use the application
+### 2. Configure Environment Variables
 
-> **Note:** Command Prompt is recommended over PowerShell, as PowerShell may sometimes block script execution depending on system execution policy settings.
+Create a `.env.local` file in the project root (gitignored by default):
+
+| Variable | Required | Description |
+| :--- | :---: | :--- |
+| `GEMINI_API_KEY` | Yes | Google Gemini API key (server-side only) |
+| `RAWG_API_KEY` | Yes | RAWG API key for game search & metadata fallback |
+| `STEAM_API` | Yes | Steam Web API key for profile & owned games |
+| `TURSO_URL` | Yes | Turso database URL (`libsql://...`) |
+| `TURSO_TOKEN` | Yes | Turso database auth token |
+| `ALLOWED_ORIGIN` | Optional | Comma-separated extra CORS origins if self-hosting on a custom domain |
+
+> **Security Note:** Never prefix any of these variables with `VITE_`. All secrets are read exclusively inside `api/` serverless functions.
+
+### 3. Run Locally
+
+```bash
+vercel dev
+```
+
+This runs both the Vite frontend and the `/api/*` serverless functions locally (usually at `http://localhost:3000`).
+
+### Scripts
+
+| Command | Description |
+| :--- | :--- |
+| `npm run dev` | Run Vite frontend only (without `/api/*` functions) |
+| `npm run build` | Production build to `dist/` |
+| `npm run lint` | Run ESLint |
+| `npm run preview` | Preview production build |
 
 ---
 
-## Notes for Running the Project
+## Deployment
 
-This project requires npm dependencies to be installed before running.
+This project is designed for zero-config deployment on **Vercel**:
 
-After opening the project folder in Command Prompt, run:
-
-`npm install`
-
-Then run:
-
-`npm run dev`
-
-Some features depend on external APIs and online services. If these services or configuration values are unavailable, parts of the application may not function exactly as in the original development environment.
-
-The Gemini API Key has been changed due to a leak of the previous key
+1. Fork or import this repository in the [Vercel Dashboard](https://vercel.com/).
+2. Add the environment variables from the table above under **Settings → Environment Variables** (set them as **Secret**).
+3. Deploy — Vercel automatically builds the Vite frontend and deploys `api/*.mjs` as Serverless Functions.
 
 ---
 
-## Huthaifa Abdullah
+## Contributing
 
-Developed as part of an honours project.
+Contributions, bug reports, and feature suggestions are welcome! Feel free to open an issue or submit a pull request.
+
+---
+
+## Author
+
+Built by **Huthaifa Abdullah** ([@HuffAbd](https://github.com/HuffAbd)).
