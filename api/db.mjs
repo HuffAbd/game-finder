@@ -50,6 +50,12 @@ async function getDb() {
         updated_at    DATETIME DEFAULT CURRENT_TIMESTAMP
       );
 
+      CREATE TABLE IF NOT EXISTS account_profiles (
+        user_id       TEXT PRIMARY KEY,
+        steam_profile TEXT,
+        updated_at    DATETIME DEFAULT CURRENT_TIMESTAMP
+      );
+
       CREATE INDEX IF NOT EXISTS idx_library_user ON library(user_steam_id);
       CREATE INDEX IF NOT EXISTS idx_preferences_user ON preferences(user_steam_id);
     `).then(async () => {
@@ -230,6 +236,29 @@ export async function savePreferences(steamId, preferences) {
 function normalizeBackground(url, appid) {
   if (url && !url.includes('media.steampowered.com/steamapp/')) return url;
   return appid ? `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${appid}/header.jpg` : null;
+}
+
+export async function saveAccountProfile(userId, steamProfile) {
+  const client = await getDb();
+  await client.execute({
+    sql: `
+      INSERT INTO account_profiles (user_id, steam_profile, updated_at)
+      VALUES (?, ?, CURRENT_TIMESTAMP)
+      ON CONFLICT(user_id) DO UPDATE SET
+        steam_profile = excluded.steam_profile,
+        updated_at    = CURRENT_TIMESTAMP
+    `,
+    args: [userId, steamProfile ? JSON.stringify(steamProfile) : null],
+  });
+}
+
+export async function getAccountProfile(userId) {
+  const client = await getDb();
+  const res = await client.execute({
+    sql: 'SELECT steam_profile FROM account_profiles WHERE user_id = ?',
+    args: [userId],
+  });
+  return safeJsonParse(res.rows[0]?.steam_profile, null);
 }
 
 export async function getFullState(steamId) {

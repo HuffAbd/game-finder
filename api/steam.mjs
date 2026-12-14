@@ -1,6 +1,5 @@
-// api/steam.mjs — Vercel Serverless Function
+// api/steam.mjs — Vercel Serverless Function (read-only Steam Web/Store API proxy)
 
-import { saveUser, saveLibrary, savePreferences, getFullState } from './db.mjs';
 import { applySecurity } from './_security.mjs';
 
 const STEAM_API   = "https://api.steampowered.com";
@@ -10,7 +9,6 @@ const STEAM_KEY   = process.env.STEAM_API; // Steam Web API key from environment
 const STEAM_ID_RE = /^\d{17}$/;
 const APP_ID_RE   = /^\d{1,10}$/;
 const VANITY_RE   = /^[a-zA-Z0-9_-]{1,64}$/;
-const MAX_LIBRARY_ITEMS = 2000;
 
 const steamHeaderUrl = (appid) =>
   `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${appid}/header.jpg`;
@@ -42,9 +40,10 @@ function parseSteamApp(appid, app, includeExtended = false) {
 
 
 export default async function handler(req, res) {
-  if (!applySecurity(req, res, { methods: "GET, POST, OPTIONS", rateLimit: 60, windowMs: 60_000 })) {
+  if (!applySecurity(req, res, { methods: "GET, OPTIONS", rateLimit: 60, windowMs: 60_000 })) {
     return;
   }
+  if (req.method !== "GET") return res.status(405).json({ error: "Method not allowed" });
 
   const { action, steamid, vanity, appid } = req.query;
 
@@ -186,31 +185,6 @@ export default async function handler(req, res) {
         avatar: player.avatarmedium,
         profileUrl: player.profileurl,
       });
-    }
-
-    // ── Save full state to Turso ──────────────────────────────────────────────
-    if (action === "savestate") {
-      if (req.method !== "POST") return res.status(405).json({ error: "Method not allowed" });
-      const { steamId, library, preferences, profile } = req.body ?? {};
-      if (!steamId || !STEAM_ID_RE.test(String(steamId))) {
-        return res.status(400).json({ error: "Invalid or missing steamId" });
-      }
-      if (Array.isArray(library) && library.length > MAX_LIBRARY_ITEMS) {
-        return res.status(413).json({ error: "Library exceeds maximum allowed size" });
-      }
-      if (profile && typeof profile === "object") await saveUser({ ...profile, steamid: String(steamId) });
-      if (Array.isArray(library)) await saveLibrary(String(steamId), library);
-      if (preferences && typeof preferences === "object") await savePreferences(String(steamId), preferences);
-      return res.status(200).json({ success: true });
-    }
-
-    // ── Load full state from Turso ────────────────────────────────────────────
-    if (action === "getstate") {
-      const { steamId } = req.query;
-      if (!steamId || !STEAM_ID_RE.test(String(steamId))) {
-        return res.status(400).json({ error: "Invalid or missing steamId" });
-      }
-      return res.status(200).json(await getFullState(String(steamId)));
     }
 
     return res.status(400).json({ error: "Unknown action" });

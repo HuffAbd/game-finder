@@ -10,7 +10,11 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@clerk/backend": "^3.39.0",
+    "@clerk/react": "^6.22.1",
     "@libsql/client": "^0.17.2",
+    "@vercel/analytics": "^2.0.1",
+    "@vercel/speed-insights": "^2.1.1",
     "react": "^19.2.0",
     "react-dom": "^19.2.0"
   },

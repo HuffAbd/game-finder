@@ -1,6 +1,23 @@
-// api/_security.mjs — Shared CORS, security headers, and rate limiting for Vercel Functions
+// api/_security.mjs — Shared CORS, security headers, auth verification, and rate limiting
+
+import { verifyToken } from "@clerk/backend";
 
 const rateBuckets = new Map();
+
+export async function verifyClerkUser(req) {
+  const secretKey = process.env.CLERK_SECRET_KEY;
+  if (!secretKey) return null;
+  const auth = req.headers.authorization;
+  if (!auth || !auth.startsWith("Bearer ")) return null;
+  const token = auth.slice(7).trim();
+  if (!token) return null;
+  try {
+    const payload = await verifyToken(token, { secretKey });
+    return payload?.sub ? { userId: payload.sub } : null;
+  } catch {
+    return null;
+  }
+}
 
 function getAllowedOrigins() {
   const origins = new Set([
@@ -40,7 +57,7 @@ export function applySecurity(req, res, { methods = "GET, OPTIONS", rateLimit = 
     }
     res.setHeader("Access-Control-Allow-Origin", origin);
     res.setHeader("Access-Control-Allow-Methods", methods);
-    res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
   }
 
   if (req.method === "OPTIONS") {

@@ -87,6 +87,8 @@ Create a `.env.local` file in the project root (gitignored by default):
 | `STEAM_API` | Yes | Steam Web API key for profile & owned games |
 | `TURSO_URL` | Yes | Turso database URL (`libsql://...`) |
 | `TURSO_TOKEN` | Yes | Turso database auth token |
+| `VITE_CLERK_PUBLISHABLE_KEY` | Optional | Clerk publishable key (`pk_...`) for user accounts & cloud sync |
+| `CLERK_SECRET_KEY` | Optional | Clerk secret key (`sk_...`, server-side only) for JWT verification |
 | `ALLOWED_ORIGIN` | Optional | Comma-separated extra CORS origins if self-hosting on a custom domain |
 
 > **Security Note:** Never prefix any of these variables with `VITE_`. All secrets are read exclusively inside `api/` serverless functions.

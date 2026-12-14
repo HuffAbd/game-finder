@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, useRef } from "react";
+import { Show, SignInButton, SignUpButton, UserButton, useAuth } from "@clerk/react";
 
 // clean inline SVG icons (no external icon library needed)
 const Icons = {
@@ -343,10 +344,11 @@ function buildRecommendationPrompt(library, preferences, previousRecs = [], hasS
 
   const selectedPlatforms = (preferences.platforms ?? [])
     .map((id) => PLATFORMS.find((p) => p.id === id)?.label ?? id);
+  const hasSteamContext = hasSteam || library.some((g) => g.source === "steam");
   const platformRule = selectedPlatforms.length
     ? `Target platforms (ONLY recommend games available on at least one of these): ${selectedPlatforms.join(", ")}`
-    : hasSteam
-      ? "Target platforms: Prioritise PC / Steam-available games so the player can easily find and play them."
+    : hasSteamContext
+      ? "Target platforms (auto-filtered for PC player): ONLY recommend games available on PC via Steam or Epic Games. Do NOT recommend console-only exclusives."
       : "Target platforms: Mix of PC and major console titles.";
 
   const dismissedBlock = dismissedTitles.length
@@ -461,8 +463,23 @@ const VIBES = [
   "Exploration",
 ];
 
+const GUEST_AUTH = { enabled: false, isLoaded: true, isSignedIn: false, userId: null, getToken: async () => null };
+
+function AppWithClerk() {
+  const { isLoaded, isSignedIn, userId, getToken } = useAuth();
+  const auth = useMemo(
+    () => ({ enabled: true, isLoaded, isSignedIn: Boolean(isSignedIn), userId: userId ?? null, getToken }),
+    [isLoaded, isSignedIn, userId, getToken]
+  );
+  return <AppContent auth={auth} />;
+}
+
+export default function App({ clerkEnabled = false }) {
+  return clerkEnabled ? <AppWithClerk /> : <AppContent auth={GUEST_AUTH} />;
+}
+
 // main app — all state lives here
-export default function App() {
+function AppContent({ auth }) {
   const saved = useMemo(() => loadState(), []);
 
   const [tab, setTab] = useState("recommendations");
@@ -493,38 +510,54 @@ export default function App() {
 
   const [dbSyncedFor, setDbSyncedFor] = useState(null);
 
-  // persist to localStorage immediately; debounce DB writes until initial DB sync completes
+  // cloud sync is strictly for authenticated Clerk users; guests persist locally
+  const syncKey = auth.isSignedIn && auth.userId ? auth.userId : null;
+
+  // persist to localStorage immediately; debounce authenticated DB writes until initial sync completes
   useEffect(() => {
     saveState({ preferences, library, steamProfile, aiRecs, pastRecs, aiLastRun });
-    if (!steamProfile || dbSyncedFor !== steamProfile.steamid) return;
-    const timer = setTimeout(() => {
-      fetch("/api/steam?action=savestate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          steamId: steamProfile.steamid,
-          profile: steamProfile,
-          library,
-          preferences,
-        }),
-      }).catch(() => { /* ignore */ });
+    if (!syncKey || dbSyncedFor !== syncKey) return;
+    const timer = setTimeout(async () => {
+      try {
+        const token = await auth.getToken();
+        if (!token) return;
+        await fetch("/api/user", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ library, preferences, steamProfile }),
+        });
+      } catch { /* ignore */ }
     }, 800);
     return () => clearTimeout(timer);
-  }, [preferences, library, steamProfile, aiRecs, pastRecs, aiLastRun, dbSyncedFor]);
+  }, [preferences, library, steamProfile, aiRecs, pastRecs, aiLastRun, dbSyncedFor, syncKey, auth]);
 
-  // sync from DB whenever a Steam profile is loaded or newly connected
+  // sync from DB whenever a Clerk user signs in
   useEffect(() => {
-    const steamId = steamProfile?.steamid;
-    if (!steamId) {
+    if (!auth.isLoaded) return;
+    if (!syncKey) {
       setDbSyncedFor(null);
       return;
     }
     let cancelled = false;
     (async () => {
       try {
-        const r = await fetch(`/api/steam?action=getstate&steamId=${encodeURIComponent(steamId)}`);
+        const token = await auth.getToken();
+        if (!token || cancelled) return;
+        const legacyParam = steamProfile?.steamid ? `?legacySteamId=${encodeURIComponent(steamProfile.steamid)}` : "";
+        const r = await fetch(`/api/user${legacyParam}`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
         if (!r.ok || cancelled) return;
-        const { library: dbLibrary, preferences: dbPrefs } = await r.json();
+        const data = await r.json();
+        if (cancelled) return;
+        if (data.steamProfile && !steamProfile) {
+          setSteamProfile(data.steamProfile);
+        }
+
+        const { library: dbLibrary, preferences: dbPrefs } = data;
         if (Array.isArray(dbLibrary) && dbLibrary.length > 0) {
           setLibrary((prev) => dedupeLibrary([...prev, ...dbLibrary]));
         }
@@ -540,11 +573,11 @@ export default function App() {
         }
       } catch { /* ignore */ }
       finally {
-        if (!cancelled) setDbSyncedFor(steamId);
+        if (!cancelled) setDbSyncedFor(syncKey);
       }
     })();
     return () => { cancelled = true; };
-  }, [steamProfile?.steamid]);
+  }, [syncKey, auth.isLoaded]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     fetchGenres().then((g) => { setRawgGenres(g); setGenresLoaded(true); }).catch(() => {});
@@ -847,9 +880,30 @@ export default function App() {
               {" "}· {library.length} games · {ratedCount} rated
             </p>
           </div>
-          {steamProfile?.avatar && (
-            <img src={steamProfile.avatar} alt={steamProfile.name} className="h-8 w-8 rounded-full border border-blue-500/50" />
-          )}
+          <div className="flex items-center gap-3">
+            {steamProfile?.avatar && (
+              <img src={steamProfile.avatar} alt={steamProfile.name} title={`Steam: ${steamProfile.name}`} className="h-8 w-8 rounded-full border border-blue-500/50" />
+            )}
+            {auth.enabled && (
+              <>
+                <Show when="signed-out">
+                  <SignInButton mode="modal">
+                    <button className="rounded-xl bg-white/5 hover:bg-white/10 border border-white/15 px-3.5 py-1.5 text-xs font-semibold text-white/80 hover:text-white transition">
+                      Sign In
+                    </button>
+                  </SignInButton>
+                  <SignUpButton mode="modal">
+                    <button className="rounded-xl bg-purple-600 hover:bg-purple-500 px-3.5 py-1.5 text-xs font-semibold text-white transition">
+                      Sign Up
+                    </button>
+                  </SignUpButton>
+                </Show>
+                <Show when="signed-in">
+                  <UserButton />
+                </Show>
+              </>
+            )}
+          </div>
         </div>
 
         {/* tab switcher */}
@@ -1386,7 +1440,9 @@ function PreferencesTab({ preferences, setPreferences, rawgGenres, genresLoaded 
       </section>
       <section className="rounded-2xl bg-black/20 border border-white/10 p-5">
         <h3 className="font-semibold">Platforms</h3>
-        <p className="text-sm text-white/50 mt-0.5">Choose which platforms you want game recommendations for (leave blank for any)</p>
+        <p className="text-sm text-white/50 mt-0.5">
+          Choose which platforms you want recommendations for — if left blank and you have Steam games, recommendations automatically filter to Steam &amp; Epic (PC)
+        </p>
         <div className="mt-3 flex gap-2.5 flex-wrap">
           {PLATFORMS.map((pl) => {
             const active = (preferences.platforms ?? []).includes(pl.id);
