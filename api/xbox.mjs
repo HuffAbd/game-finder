@@ -2,7 +2,7 @@
 
 import { applySecurity } from "./_security.mjs";
 
-const XBL_BASE = "https://xbl.io/api/v2";
+const XBL_BASE = "https://api.xbl.io/v2";
 const GAMERTAG_RE = /^[a-zA-Z0-9 #_-]{1,32}$/;
 const XUID_RE = /^\d{10,20}$/;
 
@@ -69,8 +69,8 @@ export default async function handler(req, res) {
         const enc = encodeURIComponent(candidate);
         for (const url of [
           `${XBL_BASE}/search/${enc}`,
+          `${XBL_BASE}/friends/search/${enc}`,
           `${XBL_BASE}/friends/search?gt=${enc}`,
-          `https://api.xbl.io/v2/player/gamertag/${enc}`,
         ]) {
           try {
             const r = await fetch(url, { headers });
@@ -118,8 +118,8 @@ export default async function handler(req, res) {
 
       let titles = null;
       for (const url of [
-        `${XBL_BASE}/achievements/player/${id}`,
         `${XBL_BASE}/player/titleHistory/${id}`,
+        `${XBL_BASE}/achievements/player/${id}`,
       ]) {
         const r = await fetch(url, { headers });
         if (!r.ok) continue;

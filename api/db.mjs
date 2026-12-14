@@ -114,15 +114,16 @@ function mergeGameEntries(a, b) {
 
 export async function saveLibrary(steamId, libraryArray) {
   const client = await getDb();
-  // Deduplicate by canonical title (merges edition variants like "Little Nightmares" + "Enhanced Edition")
-  const byTitle = new Map();
+  // Deduplicate per-platform by canonical title (merges edition variants & multi-account dupes on the same platform,
+  // while keeping the same game on different platforms like Steam vs Xbox separate)
+  const byKey = new Map();
   for (const g of libraryArray) {
     if (!g?.title) continue;
-    const key = canonicalTitle(g.title);
-    const existing = byTitle.get(key);
-    byTitle.set(key, existing ? mergeGameEntries(existing, g) : g);
+    const key = `${g.source || "manual"}:${canonicalTitle(g.title)}`;
+    const existing = byKey.get(key);
+    byKey.set(key, existing ? mergeGameEntries(existing, g) : g);
   }
-  const uniqueGames = [...byTitle.values()];
+  const uniqueGames = [...byKey.values()];
 
   // Replace this user's library atomically in a single write transaction so
   // removed games are deleted and any legacy duplicate rows are cleaned up.
@@ -132,7 +133,7 @@ export async function saveLibrary(steamId, libraryArray) {
       args: [steamId],
     },
     ...uniqueGames.map((g) => {
-      const stableId = `${steamId}:${g.appid ?? g.rawgId ?? g.title.trim().toLowerCase()}`;
+      const stableId = `${steamId}:${g.source || "manual"}:${g.appid ?? g.rawgId ?? canonicalTitle(g.title)}`;
       return {
         sql: `
           INSERT INTO library (id, user_steam_id, rawg_id, title, background, genres, hours, rating, source, appid, is_non_game)
@@ -239,9 +240,13 @@ export async function getAccountProfile(userId) {
     args: [userId],
   });
   const row = res.rows[0];
+  const rawSteam = safeJsonParse(row?.steam_profile, null);
+  const linked = safeJsonParse(row?.linked_profiles, {});
+  const toList = (val) => (Array.isArray(val) ? val : val ? [val] : []);
   return {
-    steamProfile: safeJsonParse(row?.steam_profile, null),
-    linkedProfiles: safeJsonParse(row?.linked_profiles, {}),
+    steamProfiles: toList(linked?.steam ?? rawSteam),
+    gogProfiles: toList(linked?.gog),
+    xboxProfiles: toList(linked?.xbox),
   };
 }
 
@@ -252,8 +257,8 @@ export async function getFullState(steamId) {
     client.execute({ sql: 'SELECT * FROM preferences WHERE user_steam_id = ?',                 args: [steamId] }),
   ]);
 
-  // Deduplicate by canonical title (merges legacy duplicates & edition variants)
-  const libraryByTitle = new Map();
+  // Deduplicate per-platform by canonical title (keeps Steam vs Xbox separate)
+  const libraryByKey = new Map();
   for (const g of libraryRes.rows) {
     const item = {
       id:         g.id,
@@ -267,11 +272,11 @@ export async function getFullState(steamId) {
       appid:      g.appid,
       isNonGame:  g.is_non_game === 1,
     };
-    const key = canonicalTitle(item.title);
-    const prev = libraryByTitle.get(key);
-    libraryByTitle.set(key, prev ? mergeGameEntries(prev, item) : item);
+    const key = `${item.source || "manual"}:${canonicalTitle(item.title)}`;
+    const prev = libraryByKey.get(key);
+    libraryByKey.set(key, prev ? mergeGameEntries(prev, item) : item);
   }
-  const library = [...libraryByTitle.values()];
+  const library = [...libraryByKey.values()];
 
   const prefRow = prefRes.rows[0];
   const preferences = prefRow

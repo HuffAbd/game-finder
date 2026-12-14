@@ -182,11 +182,29 @@ function mergeGameEntries(a, b) {
     ((b.hours ?? 0) === (a.hours ?? 0) && (b.rating ?? 0) === (a.rating ?? 0) && editionRe.test(b.title) && !editionRe.test(a.title));
   const primary = pickB ? b : a;
   const secondary = pickB ? a : b;
+
+  // Combine per-account playtime so duplicates across multiple accounts sum cleanly without double-counting re-syncs
+  const mergedAccountHours = { ...(a.accountHours ?? {}), ...(b.accountHours ?? {}) };
+  const accountKeys = Object.keys(mergedAccountHours);
+  const combinedHours = accountKeys.length > 0
+    ? Math.max(
+        accountKeys.reduce((sum, k) => sum + (Number(mergedAccountHours[k]) || 0), 0),
+        accountKeys.length === 1 ? Math.max(a.hours ?? 0, b.hours ?? 0) : 0
+      )
+    : Math.max(a.hours ?? 0, b.hours ?? 0);
+
+  const sources = [...new Set([
+    ...(a.sources ?? (a.source ? [a.source] : [])),
+    ...(b.sources ?? (b.source ? [b.source] : [])),
+  ])];
+
   return {
     ...secondary,
     ...primary,
     rating: Math.max(a.rating ?? 0, b.rating ?? 0),
-    hours: Math.max(a.hours ?? 0, b.hours ?? 0),
+    hours: combinedHours,
+    accountHours: accountKeys.length > 0 ? mergedAccountHours : undefined,
+    sources: sources.length > 0 ? sources : undefined,
     genres: (primary.genres?.length ?? 0) >= (secondary.genres?.length ?? 0)
       ? (primary.genres ?? [])
       : (secondary.genres ?? []),
@@ -197,15 +215,133 @@ function mergeGameEntries(a, b) {
   };
 }
 
+function getStorefrontLinks(title, appid) {
+  const q = encodeURIComponent(cleanSearchTitle(title));
+  return [
+    {
+      id: "steam",
+      label: "Steam",
+      url: appid ? `https://store.steampowered.com/app/${appid}` : `https://store.steampowered.com/search/?term=${q}`,
+      accent: "hover:border-blue-500/50 hover:bg-blue-500/10 text-blue-300",
+    },
+    {
+      id: "epic",
+      label: "Epic Games",
+      url: `https://store.epicgames.com/en-US/browse?q=${q}`,
+      accent: "hover:border-white/30 hover:bg-white/10 text-white/80",
+    },
+    {
+      id: "gog",
+      label: "GOG",
+      url: `https://www.gog.com/en/games?query=${q}`,
+      accent: "hover:border-purple-500/50 hover:bg-purple-500/10 text-purple-300",
+    },
+    {
+      id: "xbox",
+      label: "Xbox Store",
+      url: `https://www.xbox.com/en-US/search?q=${q}`,
+      accent: "hover:border-emerald-500/50 hover:bg-emerald-500/10 text-emerald-300",
+    },
+    {
+      id: "ps",
+      label: "PlayStation Store",
+      url: `https://store.playstation.com/en-us/search/${q}`,
+      accent: "hover:border-sky-500/50 hover:bg-sky-500/10 text-sky-300",
+    },
+    {
+      id: "switch",
+      label: "Nintendo eShop",
+      url: `https://www.nintendo.com/us/search/#q=${q}`,
+      accent: "hover:border-red-500/50 hover:bg-red-500/10 text-red-300",
+    },
+  ];
+}
+
+function getLibraryItemUrl(game) {
+  const q = encodeURIComponent(cleanSearchTitle(game.title));
+  if (game.source === "xbox") return `https://www.xbox.com/en-US/search?q=${q}`;
+  if (game.source === "gog") return `https://www.gog.com/en/games?query=${q}`;
+  if (game.appid) return `https://store.steampowered.com/app/${game.appid}`;
+  if (game.source === "steam") return `https://store.steampowered.com/search/?term=${q}`;
+  return `https://www.google.com/search?q=${encodeURIComponent(cleanSearchTitle(game.title) + " game")}`;
+}
+
+function StorefrontModal({ game, onClose }) {
+  useEffect(() => {
+    if (!game) return;
+    const onKey = (e) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [game, onClose]);
+
+  if (!game) return null;
+  const links = getStorefrontLinks(game.title, game.appid);
+
+  return (
+    <div
+      onClick={onClose}
+      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm grid place-items-center p-4"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-md rounded-2xl bg-zinc-900 border border-white/15 p-5 shadow-2xl"
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <GameImage
+              src={game.steamHeader || (game.appid ? steamHeaderUrl(game.appid) : game.rawgData?.background_image)}
+              appid={game.appid}
+              fallbackSrc={game.rawgData?.background_image}
+              alt={game.title}
+              className="h-12 w-24 rounded-lg object-cover shrink-0"
+              placeholderClassName="h-12 w-24 rounded-lg bg-white/5 flex items-center justify-center shrink-0"
+            />
+            <div className="min-w-0">
+              <h3 className="font-bold text-base truncate">{game.title}</h3>
+              <p className="text-xs text-white/45 mt-0.5">Choose a storefront to open</p>
+            </div>
+          </div>
+          <button onClick={onClose} className="text-white/40 hover:text-white transition text-sm p-1">✕</button>
+        </div>
+
+        <div className="mt-4 grid grid-cols-2 gap-2">
+          {links.map((s) => (
+            <a
+              key={s.id}
+              href={s.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={onClose}
+              className={["rounded-xl border border-white/10 bg-white/[0.03] px-3.5 py-2.5 text-sm font-medium transition flex items-center justify-between gap-2", s.accent].join(" ")}
+            >
+              <span className="flex items-center gap-2 truncate">
+                {s.id === "steam" && Icons.steam("w-4 h-4 shrink-0")}
+                {s.id === "gog" && Icons.gog("w-4 h-4 shrink-0")}
+                {s.id === "xbox" && Icons.xbox("w-4 h-4 shrink-0")}
+                <span className="truncate">{s.label}</span>
+              </span>
+              <span className="text-xs opacity-50">↗</span>
+            </a>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function libraryEntryKey(g) {
+  return `${g.source || "manual"}:${canonicalTitle(g.title)}`;
+}
+
 function dedupeLibrary(items) {
-  const byTitle = new Map();
+  const byKey = new Map();
   for (const g of items) {
     if (!g?.title) continue;
-    const key = canonicalTitle(g.title);
-    const existing = byTitle.get(key);
-    byTitle.set(key, existing ? mergeGameEntries(existing, g) : g);
+    const key = libraryEntryKey(g);
+    const existing = byKey.get(key);
+    byKey.set(key, existing ? mergeGameEntries(existing, g) : g);
   }
-  return [...byTitle.values()];
+  return [...byKey.values()];
 }
 
 async function rawgSearchOne(title) {
@@ -515,9 +651,11 @@ function AppContent({ auth }) {
     Array.isArray(saved?.library) ? dedupeLibrary(saved.library) : []
   );
 
-  const [steamProfile, setSteamProfile] = useState(() => saved?.steamProfile ?? null);
-  const [gogProfile, setGogProfile]     = useState(() => saved?.gogProfile ?? null);
-  const [xboxProfile, setXboxProfile]   = useState(() => saved?.xboxProfile ?? null);
+  const toProfileList = (arr, single) => (Array.isArray(arr) ? arr : single ? [single] : []);
+  const [steamProfiles, setSteamProfiles] = useState(() => toProfileList(saved?.steamProfiles, saved?.steamProfile));
+  const [gogProfiles, setGogProfiles]     = useState(() => toProfileList(saved?.gogProfiles, saved?.gogProfile));
+  const [xboxProfiles, setXboxProfiles]   = useState(() => toProfileList(saved?.xboxProfiles, saved?.xboxProfile));
+  const [storefrontGame, setStorefrontGame] = useState(null);
 
   // recs from gemini, plus archived past picks
   const [aiRecs, setAiRecs]           = useState(() => saved?.aiRecs ?? []);
@@ -533,7 +671,7 @@ function AppContent({ auth }) {
 
   // persist to localStorage immediately; debounce authenticated DB writes until initial sync completes
   useEffect(() => {
-    saveState({ preferences, library, steamProfile, gogProfile, xboxProfile, aiRecs, pastRecs, aiLastRun });
+    saveState({ preferences, library, steamProfiles, gogProfiles, xboxProfiles, aiRecs, pastRecs, aiLastRun });
     if (!syncKey || dbSyncedFor !== syncKey) return;
     const timer = setTimeout(async () => {
       try {
@@ -545,12 +683,12 @@ function AppContent({ auth }) {
             "Content-Type": "application/json",
             Authorization: `Bearer ${token}`,
           },
-          body: JSON.stringify({ library, preferences, steamProfile, gogProfile, xboxProfile }),
+          body: JSON.stringify({ library, preferences, steamProfiles, gogProfiles, xboxProfiles }),
         });
       } catch { /* ignore */ }
     }, 800);
     return () => clearTimeout(timer);
-  }, [preferences, library, steamProfile, gogProfile, xboxProfile, aiRecs, pastRecs, aiLastRun, dbSyncedFor, syncKey, auth]);
+  }, [preferences, library, steamProfiles, gogProfiles, xboxProfiles, aiRecs, pastRecs, aiLastRun, dbSyncedFor, syncKey, auth]);
 
   // sync from DB whenever a Clerk user signs in
   useEffect(() => {
@@ -564,16 +702,23 @@ function AppContent({ auth }) {
       try {
         const token = await auth.getToken();
         if (!token || cancelled) return;
-        const legacyParam = steamProfile?.steamid ? `?legacySteamId=${encodeURIComponent(steamProfile.steamid)}` : "";
+        const primarySteamId = steamProfiles[0]?.steamid;
+        const legacyParam = primarySteamId ? `?legacySteamId=${encodeURIComponent(primarySteamId)}` : "";
         const r = await fetch(`/api/user${legacyParam}`, {
           headers: { Authorization: `Bearer ${token}` },
         });
         if (!r.ok || cancelled) return;
         const data = await r.json();
         if (cancelled) return;
-        if (data.steamProfile && !steamProfile) setSteamProfile(data.steamProfile);
-        if (data.gogProfile && !gogProfile)     setGogProfile(data.gogProfile);
-        if (data.xboxProfile && !xboxProfile)   setXboxProfile(data.xboxProfile);
+        if (Array.isArray(data.steamProfiles) && data.steamProfiles.length && steamProfiles.length === 0) {
+          setSteamProfiles(data.steamProfiles);
+        }
+        if (Array.isArray(data.gogProfiles) && data.gogProfiles.length && gogProfiles.length === 0) {
+          setGogProfiles(data.gogProfiles);
+        }
+        if (Array.isArray(data.xboxProfiles) && data.xboxProfiles.length && xboxProfiles.length === 0) {
+          setXboxProfiles(data.xboxProfiles);
+        }
 
         const { library: dbLibrary, preferences: dbPrefs } = data;
         if (Array.isArray(dbLibrary) && dbLibrary.length > 0) {
@@ -656,7 +801,7 @@ function AppContent({ auth }) {
     setAiLoading(true);
     setAiError("");
     try {
-      const prompt = buildRecommendationPrompt(library, preferences, [...aiRecs, ...pastRecs], Boolean(steamProfile));
+      const prompt = buildRecommendationPrompt(library, preferences, [...aiRecs, ...pastRecs], steamProfiles.length > 0);
       const raw = await askGemini(prompt);
 
       // gemini sometimes wraps the json in ``` blocks, strip those out
@@ -837,42 +982,62 @@ function AppContent({ auth }) {
     }
   }
 
-  async function addSteamGamesToLibrary(steamGames) {
-    const existingKeys = new Set(library.map((x) => canonicalTitle(x.title)));
+  async function addSteamGamesToLibrary(steamGames, steamId) {
+    const accountKey = `steam:${steamId || "default"}`;
+    const existingKeys = new Set(library.map((x) => libraryEntryKey(x)));
     const incoming = dedupeLibrary(
-      steamGames.map((g) => ({
-        id: uid(), rawgId: null, title: g.name,
-        background: steamHeaderUrl(g.appid), genres: [],
-        hours: Math.round((g.playtime_forever ?? 0) / 60),
-        rating: 0, source: "steam", appid: g.appid, enriched: false,
-      }))
+      steamGames.map((g) => {
+        const hrs = Math.round((g.playtime_forever ?? 0) / 60);
+        return {
+          id: uid(), rawgId: null, title: g.name,
+          background: steamHeaderUrl(g.appid), genres: [],
+          hours: hrs,
+          accountHours: { [accountKey]: hrs },
+          rating: 0, source: "steam", sources: ["steam"], appid: g.appid, enriched: false,
+        };
+      })
     );
-    const newEntries = incoming.filter((g) => !existingKeys.has(canonicalTitle(g.title)));
-    if (!newEntries.length) return;
-    setLibrary((prev) => dedupeLibrary([...newEntries, ...prev]));
-    await enrichEntries(newEntries);
+    if (!incoming.length) return;
+    // Tag any legacy steam entries with the first connected Steam ID before merging so hours sum across multiple accounts
+    const primarySteamKey = steamProfiles[0]?.steamid ? `steam:${steamProfiles[0].steamid}` : null;
+    setLibrary((prev) => {
+      const normalized = prev.map((g) =>
+        g.source === "steam" && !g.accountHours && primarySteamKey
+          ? { ...g, accountHours: { [primarySteamKey]: g.hours ?? 0 } }
+          : g
+      );
+      return dedupeLibrary([...normalized, ...incoming]);
+    });
+    const newEntries = incoming.filter((g) => !existingKeys.has(libraryEntryKey(g)));
+    if (newEntries.length) await enrichEntries(newEntries);
   }
 
-  async function addExternalGamesToLibrary(externalGames, source) {
-    const existingKeys = new Set(library.map((x) => canonicalTitle(x.title)));
+  async function addExternalGamesToLibrary(externalGames, source, accountId) {
+    const accountKey = `${source}:${accountId || "default"}`;
+    const existingKeys = new Set(library.map((x) => libraryEntryKey(x)));
     const incoming = dedupeLibrary(
-      externalGames.map((g) => ({
-        id: uid(),
-        rawgId: null,
-        title: g.name,
-        background: g.background || null,
-        genres: [],
-        hours: Number(g.hours) || 0,
-        rating: 0,
-        source,
-        appid: null,
-        enriched: false,
-      }))
+      externalGames.map((g) => {
+        const hrs = Number(g.hours) || 0;
+        return {
+          id: uid(),
+          rawgId: null,
+          title: g.name,
+          background: g.background || null,
+          genres: [],
+          hours: hrs,
+          accountHours: { [accountKey]: hrs },
+          rating: 0,
+          source,
+          sources: [source],
+          appid: null,
+          enriched: false,
+        };
+      })
     );
-    const newEntries = incoming.filter((g) => !existingKeys.has(canonicalTitle(g.title)));
-    if (!newEntries.length) return;
-    setLibrary((prev) => dedupeLibrary([...newEntries, ...prev]));
-    await enrichEntries(newEntries);
+    if (!incoming.length) return;
+    setLibrary((prev) => dedupeLibrary([...prev, ...incoming]));
+    const newEntries = incoming.filter((g) => !existingKeys.has(libraryEntryKey(g)));
+    if (newEntries.length) await enrichEntries(newEntries);
   }
 
   async function enrichUnclassified() {
@@ -917,14 +1082,18 @@ function AppContent({ auth }) {
             <h1 className="sr-only">Game Finder</h1>
             <img src="/logo-full.png" alt="Game Finder" className="h-9 sm:h-10 w-auto object-contain" />
             <p className="text-xs text-white/50 mt-1">
-              AI-Powered · Steam &amp; RAWG
-              {steamProfile && <span className="text-blue-400"> · {steamProfile.name}</span>}
+              AI-Powered · Steam, GOG &amp; Xbox
+              {steamProfiles.length > 0 && (
+                <span className="text-blue-400">
+                  {" "}· {steamProfiles[0].name}{steamProfiles.length > 1 ? ` +${steamProfiles.length - 1}` : ""}
+                </span>
+              )}
               {" "}· {library.length} games · {ratedCount} rated
             </p>
           </div>
           <div className="flex items-center gap-3">
-            {steamProfile?.avatar && (
-              <img src={steamProfile.avatar} alt={steamProfile.name} title={`Steam: ${steamProfile.name}`} className="h-8 w-8 rounded-full border border-blue-500/50" />
+            {steamProfiles[0]?.avatar && (
+              <img src={steamProfiles[0].avatar} alt={steamProfiles[0].name} title={`Steam: ${steamProfiles.map((p) => p.name).join(", ")}`} className="h-8 w-8 rounded-full border border-blue-500/50" />
             )}
             {auth.enabled && (
               <>
@@ -989,6 +1158,7 @@ function AppContent({ auth }) {
               onRestoreDismissed={restoreDismissed}
               onClearDismissed={clearDismissed}
               onClearPastRecs={clearPastRecs}
+              onOpenStorefront={setStorefrontGame}
               onGoLibrary={() => setTab("library")}
             />
           )}
@@ -1004,12 +1174,12 @@ function AppContent({ auth }) {
               ratedCount={ratedCount} libraryIds={libraryIds}
               onAdd={addToLibrary} onRate={rateGame}
               onRemove={removeGame} onHours={updateHours}
-              steamProfile={steamProfile} setSteamProfile={setSteamProfile}
-              gogProfile={gogProfile} setGogProfile={setGogProfile}
-              xboxProfile={xboxProfile} setXboxProfile={setXboxProfile}
+              steamProfiles={steamProfiles} setSteamProfiles={setSteamProfiles}
+              gogProfiles={gogProfiles} setGogProfiles={setGogProfiles}
+              xboxProfiles={xboxProfiles} setXboxProfiles={setXboxProfiles}
               onImportSteam={addSteamGamesToLibrary}
-              onImportGog={(games) => addExternalGamesToLibrary(games, "gog")}
-              onImportXbox={(games) => addExternalGamesToLibrary(games, "xbox")}
+              onImportGog={(games, username) => addExternalGamesToLibrary(games, "gog", username)}
+              onImportXbox={(games, xuid) => addExternalGamesToLibrary(games, "xbox", xuid)}
               steamGamesCount={steamGamesCount}
               gogGamesCount={gogGamesCount}
               xboxGamesCount={xboxGamesCount}
@@ -1020,9 +1190,11 @@ function AppContent({ auth }) {
         </div>
 
         <p className="mt-8 text-center text-xs text-white/30">
-          AI by Google Gemini · Game data from RAWG.io · Library stored locally
+          AI by Google Gemini · Game data from Steam, Xbox, GOG &amp; RAWG
         </p>
       </div>
+
+      <StorefrontModal game={storefrontGame} onClose={() => setStorefrontGame(null)} />
     </div>
   );
 }
@@ -1031,7 +1203,7 @@ function AppContent({ auth }) {
 function AiRecommendationsTab({
   recs, pastRecs, dismissed, loading, error, lastRun, library, ratedCount,
   libraryIds, onGenerate, onAddToLibrary, onDismiss, onRestoreDismissed,
-  onClearDismissed, onClearPastRecs, onGoLibrary,
+  onClearDismissed, onClearPastRecs, onOpenStorefront, onGoLibrary,
 }) {
   const [drawer, setDrawer] = useState(null); // null | "past" | "dismissed"
   const hasLibrary = library.length > 0;
@@ -1123,6 +1295,7 @@ function AiRecommendationsTab({
                   : { id: rec.appid || uid(), name: rec.title, background_image: rec.steamHeader || null, genres: rec.steamGenres ?? [] }
                 )}
                 onDismiss={() => onDismiss(rec)}
+                onOpenStorefront={() => onOpenStorefront(rec)}
               />
             ))}
           </div>
@@ -1184,25 +1357,22 @@ function AiRecommendationsTab({
               <div className="space-y-1.5 max-h-72 overflow-y-auto pr-1">
                 {pastRecs.map((rec) => {
                   const owned = isInLibrary(rec);
-                  const steamUrl = rec.appid
-                    ? `https://store.steampowered.com/app/${rec.appid}`
-                    : `https://store.steampowered.com/search/?term=${encodeURIComponent(rec.title)}`;
                   return (
                     <div key={rec.id} className="flex items-center gap-3 rounded-lg bg-white/[0.03] border border-white/5 px-2.5 py-2">
-                      <a href={steamUrl} target="_blank" rel="noopener noreferrer" className="shrink-0">
+                      <button onClick={() => onOpenStorefront(rec)} className="shrink-0 text-left">
                         <GameImage
                           src={rec.steamHeader || (rec.appid ? steamHeaderUrl(rec.appid) : rec.rawgData?.background_image)}
                           appid={rec.appid}
                           fallbackSrc={rec.rawgData?.background_image}
                           alt={rec.title}
-                          className="h-9 w-20 rounded object-cover"
+                          className="h-9 w-20 rounded object-cover hover:opacity-85 transition"
                           placeholderClassName="h-9 w-20 rounded bg-white/5 flex items-center justify-center"
                         />
-                      </a>
+                      </button>
                       <div className="flex-1 min-w-0">
-                        <a href={steamUrl} target="_blank" rel="noopener noreferrer" className="text-sm font-medium truncate block hover:text-purple-300 transition">
+                        <button onClick={() => onOpenStorefront(rec)} className="text-sm font-medium truncate block text-left hover:text-purple-300 transition w-full">
                           {rec.title}
-                        </a>
+                        </button>
                         {rec.tags?.length > 0 && (
                           <div className="text-[11px] text-white/35 truncate">{rec.tags.slice(0, 3).join(" · ")}</div>
                         )}
@@ -1252,14 +1422,11 @@ function AiRecommendationsTab({
   );
 }
 
-function AiRecCard({ rec, inLibrary, onAdd, onDismiss }) {
+function AiRecCard({ rec, inLibrary, onAdd, onDismiss, onOpenStorefront }) {
   const [expanded, setExpanded] = useState(false);
   const g = rec.rawgData;
   const score = g?.metacritic;
   const scoreColor = score >= 75 ? "text-green-400" : score >= 50 ? "text-yellow-400" : "text-red-400";
-  const steamUrl = rec.appid
-    ? `https://store.steampowered.com/app/${rec.appid}`
-    : `https://store.steampowered.com/search/?term=${encodeURIComponent(rec.title)}`;
 
   const genreLabels = g?.genres?.length
     ? g.genres.slice(0, 3).map((x) => x.name)
@@ -1270,8 +1437,12 @@ function AiRecCard({ rec, inLibrary, onAdd, onDismiss }) {
   return (
     <div className="group rounded-2xl bg-black/30 border border-white/10 overflow-hidden hover:border-white/20 transition">
       <div className="flex flex-col sm:flex-row sm:items-center gap-0 sm:gap-4 sm:p-4">
-        {/* thumbnail, links to steam */}
-        <a href={steamUrl} target="_blank" rel="noopener noreferrer" className="relative w-full sm:w-56 aspect-[460/215] shrink-0 overflow-hidden sm:rounded-xl">
+        {/* thumbnail, opens storefront chooser */}
+        <button
+          onClick={onOpenStorefront}
+          title="Choose storefront"
+          className="relative w-full sm:w-56 aspect-[460/215] shrink-0 overflow-hidden sm:rounded-xl cursor-pointer text-left"
+        >
           <GameImage
             src={rec.steamHeader || (rec.appid ? steamHeaderUrl(rec.appid) : g?.background_image)}
             appid={rec.appid}
@@ -1280,15 +1451,16 @@ function AiRecCard({ rec, inLibrary, onAdd, onDismiss }) {
             className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
             placeholderClassName="w-full h-full bg-white/5 flex items-center justify-center text-3xl"
           />
-        </a>
+        </button>
 
         {/* title, genres, reason, tags */}
         <div className="flex-1 p-4 sm:p-0 min-w-0">
           <div className="flex items-start justify-between gap-2 flex-wrap">
             <div className="min-w-0">
-              <a href={steamUrl} target="_blank" rel="noopener noreferrer"
-                className="font-bold text-base leading-tight hover:text-purple-300 transition"
-              >{rec.title}</a>
+              <button
+                onClick={onOpenStorefront}
+                className="font-bold text-base leading-tight hover:text-purple-300 transition text-left cursor-pointer"
+              >{rec.title}</button>
               <div className="flex items-center gap-2 mt-1 flex-wrap">
                 {genreLabels.length > 0 && <span className="text-xs text-white/40">{genreLabels.join(" · ")}</span>}
                 {rec.confidence === "high" && (
@@ -1528,7 +1700,7 @@ function PreferencesTab({ preferences, setPreferences, rawgGenres, genresLoaded 
 // library tab — search, sort, platform imports
 function LibraryTab({
   library, totalHours, ratedCount, libraryIds, onAdd, onRate, onRemove, onHours,
-  steamProfile, setSteamProfile, gogProfile, setGogProfile, xboxProfile, setXboxProfile,
+  steamProfiles, setSteamProfiles, gogProfiles, setGogProfiles, xboxProfiles, setXboxProfiles,
   onImportSteam, onImportGog, onImportXbox,
   steamGamesCount, gogGamesCount, xboxGamesCount,
   onEnrichUnclassified, onRefreshCovers,
@@ -1572,9 +1744,9 @@ function LibraryTab({
   return (
     <div className="space-y-5">
       <PlatformConnectionsCard
-        steamProfile={steamProfile} setSteamProfile={setSteamProfile}
-        gogProfile={gogProfile} setGogProfile={setGogProfile}
-        xboxProfile={xboxProfile} setXboxProfile={setXboxProfile}
+        steamProfiles={steamProfiles} setSteamProfiles={setSteamProfiles}
+        gogProfiles={gogProfiles} setGogProfiles={setGogProfiles}
+        xboxProfiles={xboxProfiles} setXboxProfiles={setXboxProfiles}
         onImportSteam={onImportSteam}
         onImportGog={onImportGog}
         onImportXbox={onImportXbox}
@@ -1674,20 +1846,20 @@ function LibraryTab({
   );
 }
 
-// connected platforms card (Steam, GOG, Xbox)
+// connected platforms card (multi-account Steam, GOG, Xbox)
 function PlatformConnectionsCard({
-  steamProfile, setSteamProfile,
-  gogProfile, setGogProfile,
-  xboxProfile, setXboxProfile,
+  steamProfiles, setSteamProfiles,
+  gogProfiles, setGogProfiles,
+  xboxProfiles, setXboxProfiles,
   onImportSteam, onImportGog, onImportXbox,
   steamCount, gogCount, xboxCount,
 }) {
   const [active, setActive] = useState("steam");
 
   const tabs = [
-    { id: "steam", label: "Steam", connected: Boolean(steamProfile), icon: Icons.steam("w-4 h-4"), accent: "text-blue-400" },
-    { id: "gog",   label: "GOG",   connected: Boolean(gogProfile),   icon: Icons.gog("w-4 h-4"),   accent: "text-purple-400" },
-    { id: "xbox",  label: "Xbox",  connected: Boolean(xboxProfile),  icon: Icons.xbox("w-4 h-4"),  accent: "text-green-400" },
+    { id: "steam", label: "Steam", count: steamProfiles.length, icon: Icons.steam("w-4 h-4"), accent: "text-blue-400" },
+    { id: "gog",   label: "GOG",   count: gogProfiles.length,   icon: Icons.gog("w-4 h-4"),   accent: "text-purple-400" },
+    { id: "xbox",  label: "Xbox",  count: xboxProfiles.length,  icon: Icons.xbox("w-4 h-4"),  accent: "text-emerald-400" },
   ];
 
   return (
@@ -1706,7 +1878,9 @@ function PlatformConnectionsCard({
             >
               <span className={t.accent}>{t.icon}</span>
               <span>{t.label}</span>
-              {t.connected && <span className="h-1.5 w-1.5 rounded-full bg-green-400" title="Connected" />}
+              {t.count > 0 && (
+                <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-green-500/20 text-green-300">{t.count}</span>
+              )}
             </button>
           );
         })}
@@ -1714,19 +1888,19 @@ function PlatformConnectionsCard({
 
       {active === "steam" && (
         <SteamConnectCard
-          profile={steamProfile} setProfile={setSteamProfile}
+          profiles={steamProfiles} setProfiles={setSteamProfiles}
           onImport={onImportSteam} importedCount={steamCount}
         />
       )}
       {active === "gog" && (
         <GogConnectCard
-          profile={gogProfile} setProfile={setGogProfile}
+          profiles={gogProfiles} setProfiles={setGogProfiles}
           onImport={onImportGog} importedCount={gogCount}
         />
       )}
       {active === "xbox" && (
         <XboxConnectCard
-          profile={xboxProfile} setProfile={setXboxProfile}
+          profiles={xboxProfiles} setProfiles={setXboxProfiles}
           onImport={onImportXbox} importedCount={xboxCount}
         />
       )}
@@ -1734,12 +1908,12 @@ function PlatformConnectionsCard({
   );
 }
 
-// gog connect + import card
-function GogConnectCard({ profile, setProfile, onImport, importedCount }) {
-  const [username, setUsername] = useState("");
-  const [error, setError]       = useState("");
-  const [loading, setLoading]   = useState(false);
-  const importDone = importedCount > 0;
+// gog multi-account connect + import card
+function GogConnectCard({ profiles, setProfiles, onImport, importedCount }) {
+  const [username, setUsername]     = useState("");
+  const [error, setError]           = useState("");
+  const [loading, setLoading]       = useState(false);
+  const [syncingUser, setSyncingUser] = useState(null);
 
   async function fetchGog(user) {
     const r = await fetch(`/api/gog?username=${encodeURIComponent(user)}`);
@@ -1751,84 +1925,88 @@ function GogConnectCard({ profile, setProfile, onImport, importedCount }) {
   async function handleConnect() {
     const clean = username.trim().replace(/^https?:\/\/(www\.)?gog\.com\/u\//i, "").replace(/\/.*$/, "");
     if (!clean) { setError("Enter your public GOG username."); return; }
+    if (profiles.some((p) => p.username.toLowerCase() === clean.toLowerCase())) {
+      setError("That GOG account is already connected.");
+      return;
+    }
     setLoading(true); setError("");
     try {
       const data = await fetchGog(clean);
-      setProfile(data.profile);
-      if (data.games?.length) await onImport(data.games);
+      setProfiles((prev) => [...prev, data.profile]);
+      setUsername("");
+      if (data.games?.length) await onImport(data.games, data.profile.username);
     } catch (e) {
       setError(e.message || "Could not load GOG profile.");
     } finally { setLoading(false); }
   }
 
-  async function handleResync() {
-    if (!profile?.username) return;
-    setLoading(true); setError("");
+  async function handleResync(user) {
+    setSyncingUser(user); setError("");
     try {
-      const data = await fetchGog(profile.username);
-      await onImport(data.games ?? []);
+      const data = await fetchGog(user);
+      await onImport(data.games ?? [], user);
     } catch (e) {
       setError(e.message || "GOG sync failed.");
-    } finally { setLoading(false); }
+    } finally { setSyncingUser(null); }
   }
 
-  if (!profile) return (
-    <div className="rounded-2xl bg-linear-to-br from-purple-900/30 to-purple-950/30 border border-purple-500/20 p-5">
-      <div className="flex items-center gap-3 mb-3">
-        <div className="h-10 w-10 rounded-xl bg-purple-500/15 border border-purple-400/30 grid place-items-center text-purple-300 shrink-0">
-          {Icons.gog("w-6 h-6")}
-        </div>
-        <div>
-          <div className="font-semibold text-sm">Connect GOG Account</div>
-          <div className="text-xs text-white/50">Enter your GOG username or profile URL</div>
+  return (
+    <div className="rounded-2xl bg-linear-to-br from-purple-900/30 to-purple-950/30 border border-purple-500/20 p-5 space-y-3">
+      <div className="flex items-center justify-between gap-3 flex-wrap">
+        <div className="flex items-center gap-3">
+          <div className="h-10 w-10 rounded-xl bg-purple-500/15 border border-purple-400/30 grid place-items-center text-purple-300 shrink-0">
+            {Icons.gog("w-6 h-6")}
+          </div>
+          <div>
+            <div className="font-semibold text-sm">GOG Accounts</div>
+            <div className="text-xs text-white/50">
+              {importedCount > 0 ? `${importedCount} GOG games in library · add multiple accounts` : "Enter your GOG username or profile URL"}
+            </div>
+          </div>
         </div>
       </div>
+
+      {profiles.length > 0 && (
+        <div className="space-y-2">
+          {profiles.map((p) => (
+            <div key={p.username} className="flex items-center justify-between gap-3 flex-wrap rounded-xl bg-black/30 border border-white/10 px-3 py-2">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="text-purple-400 text-xs">✓</span>
+                <span className="font-medium text-sm truncate">{p.username}</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button onClick={() => handleResync(p.username)} disabled={syncingUser === p.username}
+                  className="rounded-lg px-3 py-1.5 text-xs font-semibold transition disabled:opacity-50 bg-white/5 hover:bg-white/10 border border-white/10 flex items-center gap-1.5"
+                >{syncingUser === p.username ? "Syncing…" : <>{Icons.refresh("w-3 h-3")} Sync</>}</button>
+                <button onClick={() => setProfiles((prev) => prev.filter((x) => x.username !== p.username))} className="text-xs text-white/30 hover:text-red-400 transition">Remove</button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
       <div className="flex gap-2">
         <input value={username} onChange={(e) => setUsername(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && handleConnect()}
-          placeholder="gog.com/u/username  or  username"
+          placeholder={profiles.length ? "Add another GOG username…" : "gog.com/u/username  or  username"}
           className="flex-1 rounded-xl bg-black/40 border border-white/10 px-3 py-2 text-sm outline-none placeholder:text-white/20"
         />
         <button onClick={handleConnect} disabled={loading}
           className="rounded-xl bg-purple-600 hover:bg-purple-500 disabled:opacity-50 px-4 py-2 text-sm font-semibold transition"
-        >{loading ? "…" : "Connect"}</button>
+        >{loading ? "…" : profiles.length ? "+ Add" : "Connect"}</button>
       </div>
-      {error && <p className="mt-2 text-xs text-red-400">{error}</p>}
-      <p className="mt-2 text-xs text-white/30">Set your GOG profile &amp; games visibility to <strong className="text-white/50">Public</strong> in GOG Privacy Settings.</p>
-    </div>
-  );
-
-  return (
-    <div className="rounded-2xl bg-linear-to-br from-purple-900/30 to-purple-950/30 border border-purple-500/20 p-5">
-      <div className="flex items-center justify-between gap-3 flex-wrap">
-        <div className="flex items-center gap-3">
-          <div className="h-10 w-10 rounded-full bg-purple-500/20 border border-purple-400/40 grid place-items-center text-purple-300">
-            {Icons.gog("w-5 h-5")}
-          </div>
-          <div>
-            <div className="font-semibold text-sm flex items-center gap-2"><span className="text-purple-400">✓</span> {profile.username}</div>
-            <div className="text-xs text-white/50">{importDone ? `${importedCount} GOG games in library` : "Connected"}</div>
-          </div>
-        </div>
-        <div className="flex items-center gap-2">
-          <button onClick={handleResync} disabled={loading}
-            className="rounded-xl px-4 py-2 text-xs font-semibold transition disabled:opacity-50 bg-white/5 hover:bg-white/10 border border-white/10 flex items-center gap-1.5"
-          >{loading ? "Syncing…" : <>{Icons.refresh("w-3.5 h-3.5")} Re-sync</>}</button>
-          <button onClick={() => { setProfile(null); setUsername(""); setError(""); }} className="text-xs text-white/30 hover:text-red-400 transition">Disconnect</button>
-        </div>
-      </div>
-      {error && <p className="mt-2 text-xs text-red-400">{error}</p>}
+      {error && <p className="text-xs text-red-400">{error}</p>}
+      <p className="text-xs text-white/30">Set your GOG profile &amp; games visibility to <strong className="text-white/50">Public</strong> in GOG Privacy Settings.</p>
     </div>
   );
 }
 
-// xbox connect + import card
-function XboxConnectCard({ profile, setProfile, onImport, importedCount }) {
-  const [gamertag, setGamertag]           = useState("");
-  const [error, setError]                 = useState("");
-  const [loading, setLoading]             = useState(false);
-  const [importLoading, setImportLoading] = useState(false);
-  const importDone = importedCount > 0;
+// xbox multi-account connect + import card
+function XboxConnectCard({ profiles, setProfiles, onImport, importedCount }) {
+  const [gamertag, setGamertag]       = useState("");
+  const [error, setError]             = useState("");
+  const [loading, setLoading]         = useState(false);
+  const [syncingXuid, setSyncingXuid] = useState(null);
 
   async function xboxApi(params) {
     const url = new URL("/api/xbox", window.location.origin);
@@ -1845,82 +2023,83 @@ function XboxConnectCard({ profile, setProfile, onImport, importedCount }) {
     setLoading(true); setError("");
     try {
       const prof = await xboxApi({ action: "profile", gamertag: gt });
-      setProfile(prof);
+      if (profiles.some((p) => p.xuid === prof.xuid)) {
+        setError("That Xbox account is already connected.");
+        return;
+      }
+      setProfiles((prev) => [...prev, prof]);
+      setGamertag("");
     } catch (e) {
       setError(e.message || "Could not find Xbox Gamertag.");
     } finally { setLoading(false); }
   }
 
-  async function handleImport() {
-    if (!profile?.xuid) return;
-    setImportLoading(true); setError("");
+  async function handleImport(prof) {
+    setSyncingXuid(prof.xuid); setError("");
     try {
-      const data = await xboxApi({ action: "games", xuid: profile.xuid });
-      await onImport(data.games ?? []);
+      const data = await xboxApi({ action: "games", xuid: prof.xuid });
+      await onImport(data.games ?? [], prof.xuid);
     } catch (e) {
       setError(e.message || "Xbox import failed.");
-    } finally { setImportLoading(false); }
+    } finally { setSyncingXuid(null); }
   }
 
-  if (!profile) return (
-    <div className="rounded-2xl bg-linear-to-br from-emerald-900/30 to-emerald-950/30 border border-emerald-500/20 p-5">
-      <div className="flex items-center gap-3 mb-3">
+  return (
+    <div className="rounded-2xl bg-linear-to-br from-emerald-900/30 to-emerald-950/30 border border-emerald-500/20 p-5 space-y-3">
+      <div className="flex items-center gap-3">
         <div className="h-10 w-10 rounded-xl bg-emerald-500/15 border border-emerald-400/30 grid place-items-center text-emerald-300 shrink-0">
           {Icons.xbox("w-6 h-6")}
         </div>
         <div>
-          <div className="font-semibold text-sm">Connect Xbox Account</div>
-          <div className="text-xs text-white/50">Enter your Xbox Gamertag to import played games</div>
+          <div className="font-semibold text-sm">Xbox Accounts</div>
+          <div className="text-xs text-white/50">
+            {importedCount > 0 ? `${importedCount} Xbox games in library · add multiple Gamertags` : "Enter your Xbox Gamertag to import played games"}
+          </div>
         </div>
       </div>
+
+      {profiles.length > 0 && (
+        <div className="space-y-2">
+          {profiles.map((p) => (
+            <div key={p.xuid} className="flex items-center justify-between gap-3 flex-wrap rounded-xl bg-black/30 border border-white/10 px-3 py-2">
+              <div className="flex items-center gap-2.5 min-w-0">
+                {p.avatar && <img src={p.avatar} alt={p.gamertag} className="h-7 w-7 rounded-full border border-emerald-400/40" />}
+                <span className="text-emerald-400 text-xs">✓</span>
+                <span className="font-medium text-sm truncate">{p.gamertag}</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button onClick={() => handleImport(p)} disabled={syncingXuid === p.xuid}
+                  className="rounded-lg px-3 py-1.5 text-xs font-semibold transition disabled:opacity-50 bg-emerald-600/80 hover:bg-emerald-500 text-white flex items-center gap-1.5"
+                >{syncingXuid === p.xuid ? "Importing…" : <>{Icons.refresh("w-3 h-3")} Sync Games</>}</button>
+                <button onClick={() => setProfiles((prev) => prev.filter((x) => x.xuid !== p.xuid))} className="text-xs text-white/30 hover:text-red-400 transition">Remove</button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
       <div className="flex gap-2">
         <input value={gamertag} onChange={(e) => setGamertag(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && handleConnect()}
-          placeholder="Gamertag"
+          placeholder={profiles.length ? "Add another Xbox Gamertag…" : "Gamertag"}
           className="flex-1 rounded-xl bg-black/40 border border-white/10 px-3 py-2 text-sm outline-none placeholder:text-white/20"
         />
         <button onClick={handleConnect} disabled={loading}
           className="rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 px-4 py-2 text-sm font-semibold transition"
-        >{loading ? "…" : "Connect"}</button>
+        >{loading ? "…" : profiles.length ? "+ Add" : "Connect"}</button>
       </div>
-      {error && <p className="mt-2 text-xs text-red-400">{error}</p>}
-      <p className="mt-2 text-xs text-white/30">Ensure your Xbox privacy setting for <strong className="text-white/50">Game &amp; app history</strong> is set to Everyone.</p>
-    </div>
-  );
-
-  return (
-    <div className="rounded-2xl bg-linear-to-br from-emerald-900/30 to-emerald-950/30 border border-emerald-500/20 p-5">
-      <div className="flex items-center justify-between gap-3 flex-wrap">
-        <div className="flex items-center gap-3">
-          {profile.avatar
-            ? <img src={profile.avatar} alt={profile.gamertag} className="h-10 w-10 rounded-full border border-emerald-400/40" />
-            : <div className="h-10 w-10 rounded-full bg-emerald-500/20 border border-emerald-400/40 grid place-items-center text-emerald-300">{Icons.xbox("w-5 h-5")}</div>
-          }
-          <div>
-            <div className="font-semibold text-sm flex items-center gap-2"><span className="text-emerald-400">✓</span> {profile.gamertag}</div>
-            <div className="text-xs text-white/50">{importDone ? `${importedCount} Xbox games in library` : "Ready to import your library"}</div>
-          </div>
-        </div>
-        <div className="flex items-center gap-2">
-          <button onClick={handleImport} disabled={importLoading}
-            className={["rounded-xl px-4 py-2 text-sm font-semibold transition disabled:opacity-50 flex items-center gap-1.5",
-              importDone ? "bg-white/5 hover:bg-white/10 border border-white/10 text-xs" : "bg-emerald-600 hover:bg-emerald-500 text-white"].join(" ")}
-          >{importLoading ? "Importing…" : importDone ? <>{Icons.refresh("w-3.5 h-3.5")} Re-sync</> : "Import Library"}</button>
-          <button onClick={() => { setProfile(null); setGamertag(""); setError(""); }} className="text-xs text-white/30 hover:text-red-400 transition">Disconnect</button>
-        </div>
-      </div>
-      {error && <p className="mt-2 text-xs text-red-400">{error}</p>}
+      {error && <p className="text-xs text-red-400">{error}</p>}
+      <p className="text-xs text-white/30">Ensure your Xbox privacy setting for <strong className="text-white/50">Game &amp; app history</strong> is set to Everyone.</p>
     </div>
   );
 }
 
-// steam connect + import card
-function SteamConnectCard({ profile, setProfile, onImport, importedCount }) {
-  const [steamInput, setSteamInput]       = useState("");
-  const [error, setError]                 = useState("");
-  const [loading, setLoading]             = useState(false);
-  const [importLoading, setImportLoading] = useState(false);
-  const importDone = importedCount > 0;
+// steam multi-account connect + import card
+function SteamConnectCard({ profiles, setProfiles, onImport, importedCount }) {
+  const [steamInput, setSteamInput] = useState("");
+  const [error, setError]           = useState("");
+  const [loading, setLoading]       = useState(false);
+  const [syncingId, setSyncingId]   = useState(null);
 
   async function handleConnect() {
     const input = steamInput.trim();
@@ -1937,77 +2116,78 @@ function SteamConnectCard({ profile, setProfile, onImport, importedCount }) {
         const resolved = await steamProxy({ action: "resolve", vanity });
         steamid = resolved.steamid;
       }
+      if (profiles.some((p) => p.steamid === steamid)) {
+        setError("That Steam account is already connected.");
+        return;
+      }
       const prof = await steamProxy({ action: "profile", steamid });
-      setProfile({ ...prof, steamid });
+      setProfiles((prev) => [...prev, { ...prof, steamid }]);
+      setSteamInput("");
     } catch (e) {
       setError(e.message || "Could not find Steam profile.");
     } finally { setLoading(false); }
   }
 
-  async function handleImport() {
-    if (!profile) return;
-    setImportLoading(true); setError("");
+  async function handleImport(prof) {
+    setSyncingId(prof.steamid); setError("");
     try {
-      const data = await steamProxy({ action: "games", steamid: profile.steamid });
+      const data = await steamProxy({ action: "games", steamid: prof.steamid });
       if (data.private) {
-        setError("Your Steam library is private. Set Game Details to Public in your Steam Privacy Settings.");
+        setError(`${prof.name}'s Steam library is private. Set Game Details to Public in Steam Privacy Settings.`);
         return;
       }
-      await onImport(data.games ?? []);
+      await onImport(data.games ?? [], prof.steamid);
     } catch (e) {
       setError(e.message || "Import failed.");
-    } finally { setImportLoading(false); }
+    } finally { setSyncingId(null); }
   }
 
-  function handleDisconnect() {
-    setProfile(null);
-    setSteamInput(""); setError("");
-  }
-
-  if (!profile) return (
-    <div className="rounded-2xl bg-linear-to-br from-blue-900/30 to-blue-950/30 border border-blue-500/20 p-5">
-      <div className="flex items-center justify-between gap-3 mb-3">
-        <div className="flex items-center gap-3">
-          <div className="h-10 w-10 rounded-xl bg-blue-500/15 border border-blue-400/30 grid place-items-center text-blue-300 shrink-0">
-            {Icons.steam("w-6 h-6")}
+  return (
+    <div className="rounded-2xl bg-linear-to-br from-blue-900/30 to-blue-950/30 border border-blue-500/20 p-5 space-y-3">
+      <div className="flex items-center gap-3">
+        <div className="h-10 w-10 rounded-xl bg-blue-500/15 border border-blue-400/30 grid place-items-center text-blue-300 shrink-0">
+          {Icons.steam("w-6 h-6")}
+        </div>
+        <div>
+          <div className="font-semibold text-sm">Steam Accounts</div>
+          <div className="text-xs text-white/50">
+            {importedCount > 0 ? `${importedCount} Steam games in library · playtime combines across accounts` : "Enter your Steam profile URL or 17-digit ID"}
           </div>
-          <div><div className="font-semibold text-sm">Connect Steam Account</div><div className="text-xs text-white/50">Enter your Steam profile URL or 17-digit ID</div></div>
         </div>
       </div>
+
+      {profiles.length > 0 && (
+        <div className="space-y-2">
+          {profiles.map((p) => (
+            <div key={p.steamid} className="flex items-center justify-between gap-3 flex-wrap rounded-xl bg-black/30 border border-white/10 px-3 py-2">
+              <div className="flex items-center gap-2.5 min-w-0">
+                {p.avatar && <img src={p.avatar} alt={p.name} className="h-7 w-7 rounded-full border border-blue-400/40" />}
+                <span className="text-blue-400 text-xs">✓</span>
+                <span className="font-medium text-sm truncate">{p.name}</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button onClick={() => handleImport(p)} disabled={syncingId === p.steamid}
+                  className="rounded-lg px-3 py-1.5 text-xs font-semibold transition disabled:opacity-50 bg-blue-600/80 hover:bg-blue-500 text-white flex items-center gap-1.5"
+                >{syncingId === p.steamid ? "Importing…" : <>{Icons.refresh("w-3 h-3")} Sync Games</>}</button>
+                <button onClick={() => setProfiles((prev) => prev.filter((x) => x.steamid !== p.steamid))} className="text-xs text-white/30 hover:text-red-400 transition">Remove</button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
       <div className="flex gap-2">
         <input value={steamInput} onChange={(e) => setSteamInput(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && handleConnect()}
-          placeholder="steamcommunity.com/id/username  or  76561198…"
+          placeholder={profiles.length ? "Add another Steam URL or 17-digit ID…" : "steamcommunity.com/id/username  or  76561198…"}
           className="flex-1 rounded-xl bg-black/40 border border-white/10 px-3 py-2 text-sm outline-none placeholder:text-white/20"
         />
         <button onClick={handleConnect} disabled={loading}
           className="rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 px-4 py-2 text-sm font-semibold transition"
-        >{loading ? "…" : "Connect"}</button>
+        >{loading ? "…" : profiles.length ? "+ Add" : "Connect"}</button>
       </div>
-      {error && <p className="mt-2 text-xs text-red-400">{error}</p>}
-      <p className="mt-2 text-xs text-white/30">Ensure your Steam profile visibility is set to <strong className="text-white/50">Public</strong>.</p>
-    </div>
-  );
-
-  return (
-    <div className="rounded-2xl bg-linear-to-br from-blue-900/30 to-blue-950/30 border border-blue-500/20 p-5">
-      <div className="flex items-center justify-between gap-3 flex-wrap">
-        <div className="flex items-center gap-3">
-          {profile?.avatar && <img src={profile.avatar} alt={profile.name} className="h-10 w-10 rounded-full border border-blue-400/40" />}
-          <div>
-            <div className="font-semibold text-sm flex items-center gap-2"><span className="text-blue-400">✓</span> {profile?.name}</div>
-            <div className="text-xs text-white/50">{importDone ? `${importedCount} Steam games in library` : "Ready to import your library"}</div>
-          </div>
-        </div>
-        <div className="flex items-center gap-2">
-          <button onClick={handleImport} disabled={importLoading}
-            className={["rounded-xl px-4 py-2 text-sm font-semibold transition disabled:opacity-50 flex items-center gap-1.5",
-              importDone ? "bg-white/5 hover:bg-white/10 border border-white/10 text-xs" : "bg-blue-600 hover:bg-blue-500 text-white"].join(" ")}
-          >{importLoading ? "Importing…" : importDone ? <>{Icons.refresh("w-3.5 h-3.5")} Re-sync</> : "Import Library"}</button>
-          <button onClick={handleDisconnect} className="text-xs text-white/30 hover:text-red-400 transition">Disconnect</button>
-        </div>
-      </div>
-      {error && <p className="mt-2 text-xs text-red-400">{error}</p>}
+      {error && <p className="text-xs text-red-400">{error}</p>}
+      <p className="text-xs text-white/30">Ensure your Steam profile visibility is set to <strong className="text-white/50">Public</strong>.</p>
     </div>
   );
 }
@@ -2035,9 +2215,7 @@ function LibraryItem({ game, onRate, onRemove, onHours }) {
   const [editing, setEditing] = useState(false);
   const [hoursVal, setHoursVal] = useState(String(game.hours || 0));
 
-  const gameUrl = game.appid
-    ? `https://store.steampowered.com/app/${game.appid}`
-    : `https://www.google.com/search?q=${encodeURIComponent(game.title + " game")}`;
+  const gameUrl = getLibraryItemUrl(game);
 
   return (
     <div className="rounded-xl bg-black/30 border border-white/10 overflow-hidden">

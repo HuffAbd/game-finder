@@ -39,9 +39,9 @@ export default async function handler(req, res) {
           return res.status(200).json({
             library: legacy.library,
             preferences: legacy.preferences,
-            steamProfile: account.steamProfile ?? null,
-            gogProfile: account.linkedProfiles?.gog ?? null,
-            xboxProfile: account.linkedProfiles?.xbox ?? null,
+            steamProfiles: account.steamProfiles,
+            gogProfiles: account.gogProfiles,
+            xboxProfiles: account.xboxProfiles,
             migratedFromSteam: true,
           });
         }
@@ -50,23 +50,25 @@ export default async function handler(req, res) {
       return res.status(200).json({
         library: state.library,
         preferences: state.preferences,
-        steamProfile: account.steamProfile ?? null,
-        gogProfile: account.linkedProfiles?.gog ?? null,
-        xboxProfile: account.linkedProfiles?.xbox ?? null,
+        steamProfiles: account.steamProfiles,
+        gogProfiles: account.gogProfiles,
+        xboxProfiles: account.xboxProfiles,
       });
     }
 
     if (req.method === "POST") {
-      const { library, preferences, steamProfile, gogProfile, xboxProfile } = req.body ?? {};
+      const { library, preferences, steamProfiles, gogProfiles, xboxProfiles } = req.body ?? {};
       if (Array.isArray(library) && library.length > MAX_LIBRARY_ITEMS) {
         return res.status(413).json({ error: "Library exceeds maximum allowed size" });
       }
       if (Array.isArray(library)) await saveLibrary(userId, library);
       if (preferences && typeof preferences === "object") await savePreferences(userId, preferences);
-      if (steamProfile !== undefined || gogProfile !== undefined || xboxProfile !== undefined) {
-        await saveAccountProfile(userId, steamProfile ?? null, {
-          gog: gogProfile ?? null,
-          xbox: xboxProfile ?? null,
+      if (steamProfiles !== undefined || gogProfiles !== undefined || xboxProfiles !== undefined) {
+        const steamList = Array.isArray(steamProfiles) ? steamProfiles : [];
+        await saveAccountProfile(userId, steamList[0] ?? null, {
+          steam: steamList,
+          gog: Array.isArray(gogProfiles) ? gogProfiles : [],
+          xbox: Array.isArray(xboxProfiles) ? xboxProfiles : [],
         });
       }
       return res.status(200).json({ success: true });
