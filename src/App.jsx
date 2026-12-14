@@ -19,6 +19,21 @@ const Icons = {
       <text x="12" y="15.5" textAnchor="middle" fontSize="8.5" fontWeight="800" fontFamily="system-ui, sans-serif">GOG</text>
     </svg>
   ),
+  epic: (cls = "w-4 h-4") => (
+    <svg viewBox="0 0 24 24" fill="currentColor" className={cls} aria-hidden="true">
+      <path d="M3.537 0C2.165 0 1.66.506 1.66 1.879V18.44c0 .931.465 1.434 1.32 1.787l7.977 3.314c.585.242.905.459 1.043.459.138 0 .458-.217 1.043-.459l7.977-3.314c.855-.353 1.32-.856 1.32-1.787V1.879C22.34.506 21.835 0 20.463 0H3.537zm1.28 2.4h14.366v15.424L12 20.803l-7.183-2.979V2.4zm2.417 2.25v10.22h4.14v-1.69H8.95v-2.66h2.14V8.83H8.95V6.34h2.424V4.65H7.234zm5.25 0v10.22h1.716v-3.79h.98c1.56 0 2.584-.89 2.584-3.22 0-2.32-1.024-3.21-2.584-3.21h-2.696zm1.716 1.62h.78c.66 0 1.04.43 1.04 1.59 0 1.17-.38 1.6-1.04 1.6h-.78V6.27z" />
+    </svg>
+  ),
+  playstation: (cls = "w-4 h-4") => (
+    <svg viewBox="0 0 24 24" fill="currentColor" className={cls} aria-hidden="true">
+      <path d="M8.985 2.596v17.548l3.915 1.261V6.688c0-.69.304-1.151.794-.991.636.181.76.814.76 1.505v5.876c2.441 1.193 4.362-.002 4.362-3.153 0-3.237-1.126-4.675-4.438-5.827-1.307-.448-3.728-1.186-5.393-1.502zm4.656 16.242l6.296-2.275c.715-.258.826-.625.246-.818-.586-.192-1.637-.139-2.357.123l-4.205 1.5V14.98l.24-.085s1.201-.42 2.913-.615c1.696-.18 3.785.03 5.437.661 1.848.601 2.04 1.472 1.576 2.072-.465.6-1.622 1.036-1.622 1.036l-8.544 3.107V18.84zM1.807 18.6c-1.901-.545-2.214-1.668-1.352-2.32.801-.586 2.16-1.052 2.16-1.052l5.619-2.013v2.313L4.209 16.97c-.705.271-.825.632-.239.826.586.195 1.637.15 2.343-.12l1.921-.69v2.074c-.12.03-.255.06-.39.075-1.922.315-3.963.185-6.037-.535z" />
+    </svg>
+  ),
+  nintendo: (cls = "w-4 h-4") => (
+    <svg viewBox="0 0 24 24" fill="currentColor" className={cls} aria-hidden="true">
+      <path d="M14.176 24h3.674c3.376 0 6.15-2.774 6.15-6.15V6.15C24 2.774 21.226 0 17.85 0h-3.674c-.128 0-.232.104-.232.232v23.536c0 .128.104.232.232.232zm4.588-10.977a1.918 1.918 0 1 1 0 3.836 1.918 1.918 0 0 1 0-3.836zM10.04 0H6.15C2.774 0 0 2.774 0 6.15v11.7C0 21.226 2.774 24 6.15 24h3.89c.128 0 .232-.104.232-.232V.232A.232.232 0 0 0 10.04 0zM8.316 21.976H6.15c-2.275 0-4.126-1.85-4.126-4.126V6.15c0-2.275 1.85-4.126 4.126-4.126h2.166v19.952zM5.21 6.72a1.766 1.766 0 1 0 0 3.532 1.766 1.766 0 0 0 0-3.532z" />
+    </svg>
+  ),
   sparkles: (cls = "w-4 h-4") => (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={cls} aria-hidden="true">
       <path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z" />
@@ -202,6 +217,20 @@ function mergeGameEntries(a, b) {
     ? (primary.genres ?? [])
     : (secondary.genres ?? []);
 
+  // Prefer official platform cover art (Steam Store / GOG / Xbox) over RAWG guesses
+  const isOfficialArt = (url) =>
+    Boolean(url && /steamstatic\.com|gog-statics\.com|gog\.com|xboxlive\.com|microsoft\.com|store-images\.s-microsoft\.com/i.test(url));
+  const bestBg = (isOfficialArt(primary.background) && primary.background) ||
+    (isOfficialArt(secondary.background) && secondary.background) ||
+    primary.background ||
+    secondary.background ||
+    null;
+
+  const newerLastPlayed = [a.lastPlayed, b.lastPlayed]
+    .filter(Boolean)
+    .sort()
+    .pop() ?? null;
+
   return {
     ...secondary,
     ...primary,
@@ -210,9 +239,11 @@ function mergeGameEntries(a, b) {
     accountHours: accountKeys.length > 0 ? mergedAccountHours : undefined,
     sources: sources.length > 0 ? sources : undefined,
     genres: mergedGenres,
-    background: primary.background || secondary.background || null,
+    background: bestBg,
     rawgId: primary.rawgId || secondary.rawgId || null,
     appid: primary.appid ?? secondary.appid ?? null,
+    storeUrl: primary.storeUrl || secondary.storeUrl || null,
+    lastPlayed: newerLastPlayed,
     enriched: Boolean(a.enriched || b.enriched || mergedGenres.length > 0),
     isNonGame: Boolean(primary.isNonGame && secondary.isNonGame),
   };
@@ -261,12 +292,22 @@ function getStorefrontLinks(title, appid) {
 }
 
 function getLibraryItemUrl(game) {
+  if (game.storeUrl) return game.storeUrl;
   const q = encodeURIComponent(cleanSearchTitle(game.title));
   if (game.source === "xbox") return `https://www.xbox.com/en-US/search?q=${q}`;
   if (game.source === "gog") return `https://www.gog.com/en/games?query=${q}`;
   if (game.appid) return `https://store.steampowered.com/app/${game.appid}`;
   if (game.source === "steam") return `https://store.steampowered.com/search/?term=${q}`;
   return `https://www.google.com/search?q=${encodeURIComponent(cleanSearchTitle(game.title) + " game")}`;
+}
+
+const YEAR_MS = 365.25 * 24 * 60 * 60 * 1000;
+const PRUNE_YEAR_OPTIONS = [1, 2, 3, 5, 10, 15, 20];
+
+function isOlderThanYears(game, years) {
+  if (!game?.lastPlayed) return false;
+  const ts = new Date(game.lastPlayed).getTime();
+  return !Number.isNaN(ts) && (Date.now() - ts) > years * YEAR_MS;
 }
 
 function StorefrontModal({ game, onClose }) {
@@ -319,8 +360,11 @@ function StorefrontModal({ game, onClose }) {
             >
               <span className="flex items-center gap-2 truncate">
                 {s.id === "steam" && Icons.steam("w-4 h-4 shrink-0")}
+                {s.id === "epic" && Icons.epic("w-4 h-4 shrink-0")}
                 {s.id === "gog" && Icons.gog("w-4 h-4 shrink-0")}
                 {s.id === "xbox" && Icons.xbox("w-4 h-4 shrink-0")}
+                {s.id === "ps" && Icons.playstation("w-4 h-4 shrink-0")}
+                {s.id === "switch" && Icons.nintendo("w-4 h-4 shrink-0")}
                 <span className="truncate">{s.label}</span>
               </span>
               <span className="text-xs opacity-50">↗</span>
@@ -964,6 +1008,7 @@ function AppContent({ auth }) {
           const genres = steamGenres.length ? steamGenres : (rawgGenres.length ? rawgGenres : (entry.genres ?? []));
           const background =
             steamData?.background ??
+            (entry.source === "gog" || entry.source === "xbox" ? (entry.background || rawgData?.background_image) : null) ??
             rawgData?.background_image ??
             (entry.appid ? steamHeaderUrl(entry.appid) : entry.background);
 
@@ -991,12 +1036,14 @@ function AppContent({ auth }) {
     const incoming = dedupeLibrary(
       steamGames.map((g) => {
         const hrs = Math.round((g.playtime_forever ?? 0) / 60);
+        const lastPlayed = g.rtime_last_played ? new Date(g.rtime_last_played * 1000).toISOString() : null;
         return {
           id: uid(), rawgId: null, title: g.name,
           background: steamHeaderUrl(g.appid), genres: [],
           hours: hrs,
           accountHours: { [accountKey]: hrs },
-          rating: 0, source: "steam", sources: ["steam"], appid: g.appid, enriched: false,
+          rating: 0, source: "steam", sources: ["steam"], appid: g.appid,
+          lastPlayed, enriched: false,
         };
       })
     );
@@ -1033,6 +1080,8 @@ function AppContent({ auth }) {
           source,
           sources: [source],
           appid: null,
+          storeUrl: g.storeUrl || null,
+          lastPlayed: g.lastPlayed || null,
           enriched: false,
         };
       })
@@ -1063,6 +1112,9 @@ function AppContent({ auth }) {
   }
   function updateHours(id, hours) {
     setLibrary((prev) => prev.map((g) => g.id === id ? { ...g, hours: Number(hours) || 0 } : g));
+  }
+  function pruneOldGames(years) {
+    setLibrary((prev) => prev.filter((g) => g.rating > 0 || !isOlderThanYears(g, years)));
   }
 
   const totalHours      = useMemo(() => library.reduce((s, g) => s + (g.hours || 0), 0), [library]);
@@ -1188,6 +1240,7 @@ function AppContent({ auth }) {
               xboxGamesCount={xboxGamesCount}
               onEnrichUnclassified={enrichUnclassified}
               onRefreshCovers={refreshSteamCovers}
+              onPruneOldGames={pruneOldGames}
             />
           )}
         </div>
@@ -1675,6 +1728,10 @@ function PreferencesTab({ preferences, setPreferences, rawgGenres, genresLoaded 
                   active ? "bg-purple-600 border-purple-500 text-white font-semibold" : "bg-white/5 border-white/10 text-white/60 hover:text-white hover:bg-white/10"].join(" ")}
               >
                 {pl.id === "steam" && Icons.steam("w-4 h-4")}
+                {pl.id === "epic" && Icons.epic("w-4 h-4")}
+                {pl.id === "ps5" && Icons.playstation("w-4 h-4")}
+                {pl.id === "xbox" && Icons.xbox("w-4 h-4")}
+                {pl.id === "switch" && Icons.nintendo("w-4 h-4")}
                 {pl.label}
               </button>
             );
@@ -1706,7 +1763,7 @@ function LibraryTab({
   steamProfiles, setSteamProfiles, gogProfiles, setGogProfiles, xboxProfiles, setXboxProfiles,
   onImportSteam, onImportGog, onImportXbox,
   steamGamesCount, gogGamesCount, xboxGamesCount,
-  onEnrichUnclassified, onRefreshCovers,
+  onEnrichUnclassified, onRefreshCovers, onPruneOldGames,
 }) {
   const [query, setQuery]             = useState("");
   const [searchResults, setSearchResults] = useState([]);
@@ -1714,6 +1771,7 @@ function LibraryTab({
   const [refreshingArt, setRefreshingArt] = useState(false);
   const [filterRated, setFilterRated] = useState(false);
   const [sortBy, setSortBy]           = useState("recent");
+  const [pruneYears, setPruneYears]   = useState(5);
   const debounceRef                   = useRef(null);
 
   async function handleRefreshCovers() {
@@ -1743,6 +1801,12 @@ function LibraryTab({
     else if (sortBy === "title")  items.sort((a, b) => a.title.localeCompare(b.title));
     return items;
   }, [library, filterRated, sortBy]);
+
+  const hasAnyLastPlayed = useMemo(() => library.some((g) => Boolean(g.lastPlayed)), [library]);
+  const oldGamesCount = useMemo(
+    () => library.filter((g) => g.rating === 0 && isOlderThanYears(g, pruneYears)).length,
+    [library, pruneYears]
+  );
 
   return (
     <div className="space-y-5">
@@ -1816,6 +1880,31 @@ function LibraryTab({
             <p className="text-xs text-white/40 mt-0.5">{library.length} games · {totalHours}h total · {ratedCount} rated</p>
           </div>
           <div className="flex items-center gap-2 flex-wrap">
+            {hasAnyLastPlayed && (
+              <div className="inline-flex items-center rounded-lg border border-white/10 bg-black/30 overflow-hidden">
+                <select
+                  value={pruneYears}
+                  onChange={(e) => setPruneYears(Number(e.target.value))}
+                  title="Inactivity cutoff (years)"
+                  className="text-xs bg-transparent px-2 py-1.5 outline-none text-white/70"
+                >
+                  {PRUNE_YEAR_OPTIONS.map((y) => (
+                    <option key={y} value={y} className="bg-zinc-900">{y}y+</option>
+                  ))}
+                </select>
+                <button
+                  disabled={oldGamesCount === 0}
+                  onClick={() => {
+                    if (window.confirm(`Remove ${oldGamesCount} unrated game${oldGamesCount !== 1 ? "s" : ""} not played in over ${pruneYears} year${pruneYears !== 1 ? "s" : ""}?`)) {
+                      onPruneOldGames(pruneYears);
+                    }
+                  }}
+                  className="text-xs px-2.5 py-1.5 border-l border-white/10 text-red-300 hover:bg-red-500/20 disabled:opacity-35 disabled:cursor-default transition"
+                >
+                  Remove ({oldGamesCount})
+                </button>
+              </div>
+            )}
             {steamGamesCount > 0 && (
               <button onClick={handleRefreshCovers} disabled={refreshingArt}
                 className="text-xs px-3 py-1.5 rounded-lg border border-white/10 text-white/55 hover:text-white disabled:opacity-40 transition flex items-center gap-1.5"
@@ -2066,7 +2155,7 @@ function XboxConnectCard({ profiles, setProfiles, onImport, importedCount }) {
           {profiles.map((p) => (
             <div key={p.xuid} className="flex items-center justify-between gap-3 flex-wrap rounded-xl bg-black/30 border border-white/10 px-3 py-2">
               <div className="flex items-center gap-2.5 min-w-0">
-                {p.avatar && <img src={p.avatar} alt={p.gamertag} className="h-7 w-7 rounded-full border border-emerald-400/40" />}
+                <XboxAvatar src={p.avatar} alt={p.gamertag} />
                 <span className="text-emerald-400 text-xs">✓</span>
                 <span className="font-medium text-sm truncate">{p.gamertag}</span>
               </div>
@@ -2094,6 +2183,26 @@ function XboxConnectCard({ profiles, setProfiles, onImport, importedCount }) {
       {error && <p className="text-xs text-red-400">{error}</p>}
       <p className="text-xs text-white/30">Ensure your Xbox privacy setting for <strong className="text-white/50">Game &amp; app history</strong> is set to Everyone.</p>
     </div>
+  );
+}
+
+function XboxAvatar({ src, alt }) {
+  const [failed, setFailed] = useState(false);
+  const safeSrc = src ? src.replace(/^http:\/\//i, "https://") : null;
+  if (!safeSrc || failed) {
+    return (
+      <div className="h-7 w-7 rounded-full bg-emerald-500/20 border border-emerald-400/40 grid place-items-center text-emerald-300 shrink-0">
+        {Icons.xbox("w-4 h-4")}
+      </div>
+    );
+  }
+  return (
+    <img
+      src={safeSrc}
+      alt={alt}
+      onError={() => setFailed(true)}
+      className="h-7 w-7 rounded-full border border-emerald-400/40 object-cover shrink-0"
+    />
   );
 }
 

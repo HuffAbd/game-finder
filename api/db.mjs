@@ -26,6 +26,8 @@ async function getDb() {
         source        TEXT,
         appid         INTEGER,
         is_non_game   INTEGER DEFAULT 0,
+        store_url     TEXT,
+        last_played   TEXT,
         created_at    DATETIME DEFAULT CURRENT_TIMESTAMP
       );
 
@@ -55,6 +57,11 @@ async function getDb() {
       for (const col of ['platforms', 'dismissed', 'subgenres', 'vibes']) {
         try {
           await db.execute(`ALTER TABLE preferences ADD COLUMN ${col} TEXT`);
+        } catch { /* column already exists */ }
+      }
+      for (const col of ['store_url', 'last_played']) {
+        try {
+          await db.execute(`ALTER TABLE library ADD COLUMN ${col} TEXT`);
         } catch { /* column already exists */ }
       }
       try {
@@ -136,8 +143,8 @@ export async function saveLibrary(steamId, libraryArray) {
       const stableId = `${steamId}:${g.source || "manual"}:${g.appid ?? g.rawgId ?? canonicalTitle(g.title)}`;
       return {
         sql: `
-          INSERT INTO library (id, user_steam_id, rawg_id, title, background, genres, hours, rating, source, appid, is_non_game)
-          VALUES (:id, :user_steam_id, :rawg_id, :title, :background, :genres, :hours, :rating, :source, :appid, :is_non_game)
+          INSERT INTO library (id, user_steam_id, rawg_id, title, background, genres, hours, rating, source, appid, is_non_game, store_url, last_played)
+          VALUES (:id, :user_steam_id, :rawg_id, :title, :background, :genres, :hours, :rating, :source, :appid, :is_non_game, :store_url, :last_played)
           ON CONFLICT(id) DO UPDATE SET
             rawg_id     = excluded.rawg_id,
             title       = excluded.title,
@@ -147,7 +154,9 @@ export async function saveLibrary(steamId, libraryArray) {
             rating      = excluded.rating,
             source      = excluded.source,
             appid       = excluded.appid,
-            is_non_game = excluded.is_non_game
+            is_non_game = excluded.is_non_game,
+            store_url   = excluded.store_url,
+            last_played = excluded.last_played
         `,
         args: {
           id:            stableId,
@@ -161,6 +170,8 @@ export async function saveLibrary(steamId, libraryArray) {
           source:        g.source ?? null,
           appid:         g.appid ?? null,
           is_non_game:   g.isNonGame ? 1 : 0,
+          store_url:     g.storeUrl ?? null,
+          last_played:   g.lastPlayed ?? null,
         },
       };
     }),
@@ -271,6 +282,8 @@ export async function getFullState(steamId) {
       source:     g.source,
       appid:      g.appid,
       isNonGame:  g.is_non_game === 1,
+      storeUrl:   g.store_url ?? null,
+      lastPlayed: g.last_played ?? null,
     };
     const key = `${item.source || "manual"}:${canonicalTitle(item.title)}`;
     const prev = libraryByKey.get(key);

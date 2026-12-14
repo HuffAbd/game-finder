@@ -6,6 +6,11 @@ const XBL_BASE = "https://api.xbl.io/v2";
 const GAMERTAG_RE = /^[a-zA-Z0-9 #_-]{1,32}$/;
 const XUID_RE = /^\d{10,20}$/;
 
+function toHttps(url) {
+  if (!url || typeof url !== "string") return null;
+  return url.replace(/^http:\/\//i, "https://");
+}
+
 function extractXboxProfile(raw, fallbackGt) {
   if (!raw || typeof raw !== "object") return null;
   // OpenXBL v2 sometimes wraps responses in { code, content: { ... } }
@@ -19,7 +24,7 @@ function extractXboxProfile(raw, fallbackGt) {
     return {
       xuid: String(pu.id),
       gamertag: get("Gamertag") || get("ModernGamertag") || fallbackGt,
-      avatar: get("GameDisplayPicRaw") || null,
+      avatar: toHttps(get("GameDisplayPicRaw")),
     };
   }
 
@@ -29,7 +34,7 @@ function extractXboxProfile(raw, fallbackGt) {
     return {
       xuid: String(person.xuid),
       gamertag: person.gamertag || person.modernGamertag || fallbackGt,
-      avatar: person.displayPicRaw || null,
+      avatar: toHttps(person.displayPicRaw),
     };
   }
 
@@ -175,11 +180,25 @@ export default async function handler(req, res) {
       const games = validTitles
         .map((t) => {
           const tid = String(t.titleId ?? "");
+          const productId = t.detail?.productId || t.productId || null;
+          const storeUrl = productId
+            ? `https://www.xbox.com/en-US/games/store/-/${encodeURIComponent(productId)}`
+            : null;
+          const rawLastPlayed = t.titleHistory?.lastTimePlayed || t.lastTimePlayed || null;
+          let lastPlayed = null;
+          if (rawLastPlayed) {
+            const d = new Date(rawLastPlayed);
+            if (!Number.isNaN(d.getTime()) && d.getUTCFullYear() > 2000) {
+              lastPlayed = d.toISOString();
+            }
+          }
           return {
             id: tid,
             name: t.name,
             hours: hoursByTitleId.get(tid) ?? 0,
-            background: t.displayImage || null,
+            background: toHttps(t.displayImage),
+            storeUrl,
+            lastPlayed,
           };
         })
         .sort((a, b) => b.hours - a.hours);

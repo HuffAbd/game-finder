@@ -98,6 +98,7 @@ export default async function handler(req, res) {
           appid: g.appid,
           name: g.name,
           playtime_forever: g.playtime_forever ?? 0,
+          rtime_last_played: g.rtime_last_played ?? 0,
           img_icon_url: steamHeaderUrl(g.appid),
         }))
         .sort((a, b) => b.playtime_forever - a.playtime_forever);

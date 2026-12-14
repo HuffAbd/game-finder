@@ -59,12 +59,18 @@ export default async function handler(req, res) {
         const g = entry?.game ?? {};
         const statsValues = Object.values(entry?.stats ?? {});
         const playMinutes = Number(statsValues[0]?.playtime ?? 0);
+        const lastSession = statsValues[0]?.lastSession ?? null;
         const rawImg = g.image ? (g.image.startsWith("http") ? g.image : `https:${g.image}`) : null;
+        const storeUrl = g.url
+          ? (g.url.startsWith("http") ? g.url : `https://www.gog.com${g.url.startsWith("/") ? "" : "/"}${g.url}`)
+          : null;
         return {
           id: String(g.id ?? ""),
           name: g.title ?? "",
           hours: Math.round(playMinutes / 60),
           background: rawImg ? `${rawImg}_product_tile_398.jpg` : null,
+          storeUrl,
+          lastPlayed: lastSession ? new Date(lastSession).toISOString() : null,
         };
       })
       .filter((g) => g.name)
