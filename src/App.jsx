@@ -71,6 +71,17 @@ const Icons = {
       <path d="M22 20c0-3.37-2-6.5-4-8a5 5 0 0 0-.45-8.3" />
     </svg>
   ),
+  thumbsDown: (cls = "w-3.5 h-3.5") => (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={cls} aria-hidden="true">
+      <path d="M17 14V2" />
+      <path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z" />
+    </svg>
+  ),
+  chevronDown: (cls = "w-4 h-4") => (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={cls} aria-hidden="true">
+      <path d="m6 9 6 6 6-6" />
+    </svg>
+  ),
 };
 
 const steamHeaderUrl = (appid) =>
@@ -285,19 +296,28 @@ async function askGemini(prompt) {
 }
 
 // turns the library into the text block we send to gemini
-function buildRecommendationPrompt(library, preferences) {
-  const rated = library
-    .filter((g) => g.rating > 0 && !g.isNonGame)
-    .sort((a, b) => b.rating - a.rating);
+function buildRecommendationPrompt(library, preferences, previousRecs = [], hasSteam = false) {
+  const realGames = library.filter((g) => !g.isNonGame);
+  const loved = realGames
+    .filter((g) => g.rating >= 4)
+    .sort((a, b) => b.rating - a.rating || b.hours - a.hours);
+  const mixed = realGames
+    .filter((g) => g.rating === 3)
+    .sort((a, b) => b.hours - a.hours);
+  const disliked = realGames
+    .filter((g) => g.rating > 0 && g.rating <= 2)
+    .sort((a, b) => a.rating - b.rating);
 
-  const unrated = library
-    .filter((g) => g.rating === 0 && g.hours > 0 && !g.isNonGame)
+  const unrated = realGames
+    .filter((g) => g.rating === 0 && g.hours > 0)
     .sort((a, b) => b.hours - a.hours)
-    .slice(0, 10);
+    .slice(0, 20);
 
-  const libraryTitles = new Set(library.map((g) => g.title.toLowerCase()));
+  const libraryTitles = [...new Set(library.map((g) => g.title))];
+  const prevTitles = [...new Set(previousRecs.map((r) => r.title).filter(Boolean))];
+  const dismissedTitles = [...new Set(preferences.dismissed ?? [])];
 
-  const ratedLines = rated.map((g) =>
+  const formatRated = (list) => list.map((g) =>
     `- "${g.title}" — ${g.rating}/5 stars, ${g.hours}h played, genres: ${g.genres.join(", ") || "unknown"}`
   ).join("\n");
 
@@ -305,34 +325,57 @@ function buildRecommendationPrompt(library, preferences) {
     `- "${g.title}" — ${g.hours}h played (unrated), genres: ${g.genres.join(", ") || "unknown"}`
   ).join("\n");
 
-  const prefGenres = preferences.genreSlugs.length
+  const prefGenres = preferences.genreSlugs?.length
     ? `Preferred genres: ${preferences.genreSlugs.join(", ")}`
     : "";
 
-  const playStyle = preferences.playStyles.length
+  const playStyle = preferences.playStyles?.length
     ? `Play style preferences: ${preferences.playStyles.join(", ")}`
     : "";
 
-  return `You are a expert video game recommendation engine. Analyse this player's gaming history and taste profile, then recommend 10 games they haven't played yet.
+  const selectedPlatforms = (preferences.platforms ?? [])
+    .map((id) => PLATFORMS.find((p) => p.id === id)?.label ?? id);
+  const platformRule = selectedPlatforms.length
+    ? `Target platforms (ONLY recommend games available on at least one of these): ${selectedPlatforms.join(", ")}`
+    : hasSteam
+      ? "Target platforms: Prioritise PC / Steam-available games so the player can easily find and play them."
+      : "Target platforms: Mix of PC and major console titles.";
 
-RATED GAMES (most important signals):
-${ratedLines || "None yet"}
+  const dismissedBlock = dismissedTitles.length
+    ? `\nDISMISSED RECOMMENDATIONS (player marked "Not interested" — NEVER recommend these again and avoid very similar games):\n${dismissedTitles.join(", ")}\n`
+    : "";
 
-HIGH PLAYTIME UNRATED GAMES (secondary signals):
+  const prevBlock = prevTitles.length
+    ? `\nPreviously recommended (DO NOT repeat these — suggest fresh alternatives):\n${prevTitles.join(", ")}\n`
+    : "";
+
+  return `You are an expert video game recommendation engine. Analyse this player's gaming history and taste profile, then recommend 10 distinct games they haven't played yet.
+
+LOVED GAMES (4–5 stars — strongest positive signals):
+${formatRated(loved) || "None yet"}
+
+MIXED / OKAY GAMES (3 stars):
+${formatRated(mixed) || "None"}
+
+DISLIKED GAMES (1–2 stars — avoid recommending games with similar flaws, tone, or core loops):
+${formatRated(disliked) || "None"}
+
+HIGH PLAYTIME UNRATED GAMES (strong secondary signals):
 ${unratedLines || "None"}
 
 ${prefGenres}
 ${playStyle}
+${platformRule}
 
-Games already in their library (DO NOT recommend these):
-${[...libraryTitles].join(", ")}
-
+Games already in their library (DO NOT recommend these, nor remasters/editions of them):
+${libraryTitles.join(", ")}
+${dismissedBlock}${prevBlock}
 Instructions:
-- Look for deep patterns: not just genres, but themes, mechanics, tone, difficulty, pacing
-- Consider playtime as a signal even for unrated games (300h in ARK = they like survival/grinding)
-- Recommend games they likely haven't heard of as well as popular ones
-- Mix platforms (PC, console classics are fine)
-- Be specific about WHY each game suits this player based on their actual history
+- Look for deep patterns: not just genres, but themes, mechanics, tone, difficulty, pacing, and progression loops
+- Consider playtime as a strong signal even for unrated games (e.g., 300h in a survival game = they enjoy deep survival/grinding)
+- Provide a balanced mix: ~6 strong-match hits and ~4 lesser-known or hidden gems they likely haven't heard of
+- Keep variety high: at most 2 games from the exact same subgenre
+- Be specific about WHY each game suits this player, referencing their actual games and playtime
 
 Respond ONLY with a JSON array, no markdown, no explanation outside the JSON:
 [
@@ -375,6 +418,14 @@ const PLAY_STYLES = [
   { id: "co-op",        label: "Co-op", icon: "coop" },
 ];
 
+const PLATFORMS = [
+  { id: "steam",       label: "Steam / PC" },
+  { id: "epic",        label: "Epic Games" },
+  { id: "ps5",         label: "PlayStation 5" },
+  { id: "xbox",        label: "Xbox" },
+  { id: "switch",      label: "Nintendo Switch" },
+];
+
 // main app — all state lives here
 export default function App() {
   const saved = useMemo(() => loadState(), []);
@@ -383,9 +434,12 @@ export default function App() {
   const [rawgGenres, setRawgGenres] = useState([]);
   const [genresLoaded, setGenresLoaded] = useState(false);
 
-  const [preferences, setPreferences] = useState(() => saved?.preferences ?? {
-    genreSlugs: [], playStyles: [],
-  });
+  const [preferences, setPreferences] = useState(() => ({
+    genreSlugs: saved?.preferences?.genreSlugs ?? [],
+    playStyles: saved?.preferences?.playStyles ?? [],
+    platforms:  saved?.preferences?.platforms  ?? [],
+    dismissed:  saved?.preferences?.dismissed  ?? [],
+  }));
 
   const [library, setLibrary] = useState(() =>
     Array.isArray(saved?.library) ? dedupeLibrary(saved.library) : []
@@ -393,8 +447,9 @@ export default function App() {
 
   const [steamProfile, setSteamProfile] = useState(() => saved?.steamProfile ?? null);
 
-  // recs from gemini, each with rawg data attached for cover art
+  // recs from gemini, plus archived past picks
   const [aiRecs, setAiRecs]           = useState(() => saved?.aiRecs ?? []);
+  const [pastRecs, setPastRecs]       = useState(() => Array.isArray(saved?.pastRecs) ? saved.pastRecs : []);
   const [aiLoading, setAiLoading]     = useState(false);
   const [aiError, setAiError]         = useState("");
   const [aiLastRun, setAiLastRun]     = useState(() => saved?.aiLastRun ?? null);
@@ -403,7 +458,7 @@ export default function App() {
 
   // persist to localStorage immediately; debounce DB writes until initial DB sync completes
   useEffect(() => {
-    saveState({ preferences, library, steamProfile, aiRecs, aiLastRun });
+    saveState({ preferences, library, steamProfile, aiRecs, pastRecs, aiLastRun });
     if (!steamProfile || dbSyncedFor !== steamProfile.steamid) return;
     const timer = setTimeout(() => {
       fetch("/api/steam?action=savestate", {
@@ -418,7 +473,7 @@ export default function App() {
       }).catch(() => { /* ignore */ });
     }, 800);
     return () => clearTimeout(timer);
-  }, [preferences, library, steamProfile, aiRecs, aiLastRun, dbSyncedFor]);
+  }, [preferences, library, steamProfile, aiRecs, pastRecs, aiLastRun, dbSyncedFor]);
 
   // sync from DB whenever a Steam profile is loaded or newly connected
   useEffect(() => {
@@ -436,10 +491,13 @@ export default function App() {
         if (Array.isArray(dbLibrary) && dbLibrary.length > 0) {
           setLibrary((prev) => dedupeLibrary([...prev, ...dbLibrary]));
         }
-        if (dbPrefs && (dbPrefs.genreSlugs?.length || dbPrefs.playStyles?.length)) {
-          setPreferences((prev) => (
-            prev.genreSlugs.length === 0 && prev.playStyles.length === 0 ? dbPrefs : prev
-          ));
+        if (dbPrefs && (dbPrefs.genreSlugs?.length || dbPrefs.playStyles?.length || dbPrefs.platforms?.length || dbPrefs.dismissed?.length)) {
+          setPreferences((prev) => ({
+            genreSlugs: prev.genreSlugs.length ? prev.genreSlugs : (dbPrefs.genreSlugs ?? []),
+            playStyles: prev.playStyles.length ? prev.playStyles : (dbPrefs.playStyles ?? []),
+            platforms:  prev.platforms.length  ? prev.platforms  : (dbPrefs.platforms  ?? []),
+            dismissed:  [...new Set([...(prev.dismissed ?? []), ...(dbPrefs.dismissed ?? [])])],
+          }));
         }
       } catch { /* ignore */ }
       finally {
@@ -508,12 +566,18 @@ export default function App() {
     setAiLoading(true);
     setAiError("");
     try {
-      const prompt = buildRecommendationPrompt(library, preferences);
+      const prompt = buildRecommendationPrompt(library, preferences, [...aiRecs, ...pastRecs], Boolean(steamProfile));
       const raw = await askGemini(prompt);
 
       // gemini sometimes wraps the json in ``` blocks, strip those out
       const clean = raw.replace(/```json|```/g, "").trim();
-      const suggestions = JSON.parse(clean);
+      const parsed = JSON.parse(clean);
+      const excludedCanonical = new Set([
+        ...library.map((g) => canonicalTitle(g.title)),
+        ...(preferences.dismissed ?? []).map((t) => canonicalTitle(t)),
+      ]);
+      const suggestions = (Array.isArray(parsed) ? parsed : [])
+        .filter((s) => s?.title && !excludedCanonical.has(canonicalTitle(s.title)));
 
       // look up each title on Steam Store + RAWG in parallel so we always get real art, appid & genres
       const initial = await Promise.all(
@@ -546,6 +610,22 @@ export default function App() {
         };
       });
 
+      // archive previous active picks into pastRecs before replacing
+      if (aiRecs.length > 0) {
+        const dismissedKeys = new Set((preferences.dismissed ?? []).map((t) => canonicalTitle(t)));
+        setPastRecs((prev) => {
+          const seen = new Set();
+          const merged = [];
+          for (const item of [...aiRecs, ...prev]) {
+            const key = canonicalTitle(item.title);
+            if (!key || seen.has(key) || dismissedKeys.has(key)) continue;
+            seen.add(key);
+            merged.push(item);
+          }
+          return merged.slice(0, 40);
+        });
+      }
+
       setAiRecs(enriched);
       setAiLastRun(new Date().toISOString());
     } catch (e) {
@@ -553,6 +633,33 @@ export default function App() {
     } finally {
       setAiLoading(false);
     }
+  }
+
+  function dismissRec(rec) {
+    const key = canonicalTitle(rec.title);
+    setAiRecs((prev) => prev.filter((r) => canonicalTitle(r.title) !== key));
+    setPastRecs((prev) => prev.filter((r) => canonicalTitle(r.title) !== key));
+    setPreferences((p) => {
+      const list = p.dismissed ?? [];
+      if (list.some((t) => canonicalTitle(t) === key)) return p;
+      return { ...p, dismissed: [rec.title, ...list] };
+    });
+  }
+
+  function restoreDismissed(title) {
+    const key = canonicalTitle(title);
+    setPreferences((p) => ({
+      ...p,
+      dismissed: (p.dismissed ?? []).filter((t) => canonicalTitle(t) !== key),
+    }));
+  }
+
+  function clearDismissed() {
+    setPreferences((p) => ({ ...p, dismissed: [] }));
+  }
+
+  function clearPastRecs() {
+    setPastRecs([]);
   }
 
   // helpers to add, rate, remove and update hours
@@ -737,11 +844,16 @@ export default function App() {
         <div className="mt-6 rounded-2xl bg-black/30 backdrop-blur-2xl border border-white/10 p-6 shadow-2xl shadow-black/40">
           {tab === "recommendations" && (
             <AiRecommendationsTab
-              recs={aiRecs} loading={aiLoading} error={aiError}
+              recs={aiRecs} pastRecs={pastRecs} dismissed={preferences.dismissed ?? []}
+              loading={aiLoading} error={aiError}
               lastRun={aiLastRun} library={library} ratedCount={ratedCount}
               libraryIds={libraryIds}
               onGenerate={generateAiRecs}
               onAddToLibrary={addToLibrary}
+              onDismiss={dismissRec}
+              onRestoreDismissed={restoreDismissed}
+              onClearDismissed={clearDismissed}
+              onClearPastRecs={clearPastRecs}
               onGoLibrary={() => setTab("library")}
             />
           )}
@@ -775,9 +887,17 @@ export default function App() {
 }
 
 // ai picks tab
-function AiRecommendationsTab({ recs, loading, error, lastRun, library, ratedCount, libraryIds, onGenerate, onAddToLibrary, onGoLibrary }) {
+function AiRecommendationsTab({
+  recs, pastRecs, dismissed, loading, error, lastRun, library, ratedCount,
+  libraryIds, onGenerate, onAddToLibrary, onDismiss, onRestoreDismissed,
+  onClearDismissed, onClearPastRecs, onGoLibrary,
+}) {
+  const [drawer, setDrawer] = useState(null); // null | "past" | "dismissed"
   const hasLibrary = library.length > 0;
   const timeAgo = lastRun ? formatTimeAgo(lastRun) : null;
+  const libraryTitles = useMemo(() => new Set(library.map((g) => canonicalTitle(g.title))), [library]);
+  const isInLibrary = (rec) =>
+    (rec.rawgData && libraryIds.has(String(rec.rawgData.id))) || libraryTitles.has(canonicalTitle(rec.title));
 
   return (
     <div>
@@ -856,11 +976,12 @@ function AiRecommendationsTab({ recs, loading, error, lastRun, library, ratedCou
               <AiRecCard
                 key={rec.id}
                 rec={rec}
-                inLibrary={rec.rawgData ? libraryIds.has(String(rec.rawgData.id)) : false}
+                inLibrary={isInLibrary(rec)}
                 onAdd={() => onAddToLibrary(rec.rawgData
                   ? { ...rec.rawgData, name: rec.title }
-                  : { id: uid(), name: rec.title, background_image: null, genres: [] }
+                  : { id: rec.appid || uid(), name: rec.title, background_image: rec.steamHeader || null, genres: rec.steamGenres ?? [] }
                 )}
+                onDismiss={() => onDismiss(rec)}
               />
             ))}
           </div>
@@ -876,8 +997,113 @@ function AiRecommendationsTab({ recs, loading, error, lastRun, library, ratedCou
           </p>
           {ratedCount === 0 && (
             <p className="text-xs text-amber-400/80 mt-2">
-              💡 Tip: Rate some games in your Library first for much better results
+              Tip: Rate some games in your Library first for much better results
             </p>
+          )}
+        </div>
+      )}
+
+      {/* collapsible Past Picks & Dismissed drawer */}
+      {(pastRecs.length > 0 || dismissed.length > 0) && (
+        <div className="mt-6 pt-5 border-t border-white/10">
+          <div className="flex items-center gap-2 flex-wrap">
+            {pastRecs.length > 0 && (
+              <button
+                onClick={() => setDrawer((d) => d === "past" ? null : "past")}
+                className={["text-xs px-3 py-1.5 rounded-lg border transition flex items-center gap-1.5",
+                  drawer === "past" ? "bg-white/10 border-white/20 text-white" : "border-white/10 text-white/50 hover:text-white"].join(" ")}
+              >
+                Past Picks ({pastRecs.length})
+                <span className={["transition-transform", drawer === "past" ? "rotate-180" : ""].join(" ")}>
+                  {Icons.chevronDown("w-3.5 h-3.5")}
+                </span>
+              </button>
+            )}
+            {dismissed.length > 0 && (
+              <button
+                onClick={() => setDrawer((d) => d === "dismissed" ? null : "dismissed")}
+                className={["text-xs px-3 py-1.5 rounded-lg border transition flex items-center gap-1.5",
+                  drawer === "dismissed" ? "bg-white/10 border-white/20 text-white" : "border-white/10 text-white/50 hover:text-white"].join(" ")}
+              >
+                {Icons.thumbsDown("w-3 h-3")}
+                Dismissed ({dismissed.length})
+                <span className={["transition-transform", drawer === "dismissed" ? "rotate-180" : ""].join(" ")}>
+                  {Icons.chevronDown("w-3.5 h-3.5")}
+                </span>
+              </button>
+            )}
+          </div>
+
+          {drawer === "past" && pastRecs.length > 0 && (
+            <div className="mt-3 rounded-xl bg-black/25 border border-white/10 p-3 space-y-2">
+              <div className="flex items-center justify-between px-1">
+                <span className="text-xs text-white/40">Previously generated recommendations</span>
+                <button onClick={onClearPastRecs} className="text-xs text-white/30 hover:text-red-400 transition">Clear history</button>
+              </div>
+              <div className="space-y-1.5 max-h-72 overflow-y-auto pr-1">
+                {pastRecs.map((rec) => {
+                  const owned = isInLibrary(rec);
+                  const steamUrl = rec.appid
+                    ? `https://store.steampowered.com/app/${rec.appid}`
+                    : `https://store.steampowered.com/search/?term=${encodeURIComponent(rec.title)}`;
+                  return (
+                    <div key={rec.id} className="flex items-center gap-3 rounded-lg bg-white/[0.03] border border-white/5 px-2.5 py-2">
+                      <a href={steamUrl} target="_blank" rel="noopener noreferrer" className="shrink-0">
+                        <GameImage
+                          src={rec.steamHeader || (rec.appid ? steamHeaderUrl(rec.appid) : rec.rawgData?.background_image)}
+                          appid={rec.appid}
+                          fallbackSrc={rec.rawgData?.background_image}
+                          alt={rec.title}
+                          className="h-9 w-20 rounded object-cover"
+                          placeholderClassName="h-9 w-20 rounded bg-white/5 flex items-center justify-center"
+                        />
+                      </a>
+                      <div className="flex-1 min-w-0">
+                        <a href={steamUrl} target="_blank" rel="noopener noreferrer" className="text-sm font-medium truncate block hover:text-purple-300 transition">
+                          {rec.title}
+                        </a>
+                        {rec.tags?.length > 0 && (
+                          <div className="text-[11px] text-white/35 truncate">{rec.tags.slice(0, 3).join(" · ")}</div>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          onClick={() => onDismiss(rec)}
+                          title="Not interested"
+                          className="p-1.5 rounded-lg border border-white/10 text-white/35 hover:text-red-400 hover:border-red-500/30 transition"
+                        >{Icons.thumbsDown("w-3.5 h-3.5")}</button>
+                        <button
+                          onClick={() => onAddToLibrary(rec.rawgData
+                            ? { ...rec.rawgData, name: rec.title }
+                            : { id: rec.appid || uid(), name: rec.title, background_image: rec.steamHeader || null, genres: rec.steamGenres ?? [] }
+                          )}
+                          disabled={owned}
+                          className={["rounded-lg text-xs px-2.5 py-1 font-semibold transition border",
+                            owned ? "bg-white/5 border-white/10 text-white/30 cursor-default" : "bg-purple-600/80 hover:bg-purple-500 border-purple-500/50 text-white"].join(" ")}
+                        >{owned ? "✓" : "+ Add"}</button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {drawer === "dismissed" && dismissed.length > 0 && (
+            <div className="mt-3 rounded-xl bg-black/25 border border-white/10 p-3">
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-xs text-white/40">Gemini won't recommend these again — click × to undo</span>
+                <button onClick={onClearDismissed} className="text-xs text-white/30 hover:text-red-400 transition">Clear all</button>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {dismissed.map((title) => (
+                  <span key={title} className="inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full bg-white/5 border border-white/10 text-white/60">
+                    {title}
+                    <button onClick={() => onRestoreDismissed(title)} title="Undo dismiss" className="text-white/30 hover:text-white transition">✕</button>
+                  </span>
+                ))}
+              </div>
+            </div>
           )}
         </div>
       )}
@@ -885,7 +1111,7 @@ function AiRecommendationsTab({ recs, loading, error, lastRun, library, ratedCou
   );
 }
 
-function AiRecCard({ rec, inLibrary, onAdd }) {
+function AiRecCard({ rec, inLibrary, onAdd, onDismiss }) {
   const [expanded, setExpanded] = useState(false);
   const g = rec.rawgData;
   const score = g?.metacritic;
@@ -930,11 +1156,18 @@ function AiRecCard({ rec, inLibrary, onAdd }) {
                 {score && <span className={`text-xs font-bold ${scoreColor}`}>MC {score}</span>}
               </div>
             </div>
-            <button
-              onClick={onAdd} disabled={inLibrary}
-              className={["shrink-0 rounded-lg text-xs px-3 py-1.5 font-semibold transition border",
-                inLibrary ? "bg-white/5 border-white/10 text-white/30 cursor-default" : "bg-purple-600/80 hover:bg-purple-500 border-purple-500/50 text-white"].join(" ")}
-            >{inLibrary ? "✓ In Library" : "+ Add"}</button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                onClick={onDismiss}
+                title="Not interested — hide and don't recommend again"
+                className="p-1.5 rounded-lg border border-white/10 bg-white/[0.03] text-white/40 hover:text-red-400 hover:border-red-500/30 hover:bg-red-500/10 transition"
+              >{Icons.thumbsDown("w-3.5 h-3.5")}</button>
+              <button
+                onClick={onAdd} disabled={inLibrary}
+                className={["rounded-lg text-xs px-3 py-1.5 font-semibold transition border",
+                  inLibrary ? "bg-white/5 border-white/10 text-white/30 cursor-default" : "bg-purple-600/80 hover:bg-purple-500 border-purple-500/50 text-white"].join(" ")}
+              >{inLibrary ? "✓ In Library" : "+ Add"}</button>
+            </div>
           </div>
 
           {/* why gemini thinks you'll like it */}
@@ -988,6 +1221,13 @@ function PreferencesTab({ preferences, setPreferences, rawgGenres, genresLoaded 
       return { ...p, playStyles: exists ? p.playStyles.filter((x) => x !== id) : [...p.playStyles, id] };
     });
   }
+  function togglePlatform(id) {
+    setPreferences((p) => {
+      const list = p.platforms ?? [];
+      const exists = list.includes(id);
+      return { ...p, platforms: exists ? list.filter((x) => x !== id) : [...list, id] };
+    });
+  }
   return (
     <div className="space-y-5">
       <div className="rounded-xl bg-purple-600/10 border border-purple-500/20 px-4 py-3 text-sm text-purple-300">
@@ -1011,6 +1251,24 @@ function PreferencesTab({ preferences, setPreferences, rawgGenres, genresLoaded 
             })}
           </div>
         )}
+      </section>
+      <section className="rounded-2xl bg-black/20 border border-white/10 p-5">
+        <h3 className="font-semibold">Platforms</h3>
+        <p className="text-sm text-white/50 mt-0.5">Choose which platforms you want game recommendations for (leave blank for any)</p>
+        <div className="mt-3 flex gap-2.5 flex-wrap">
+          {PLATFORMS.map((pl) => {
+            const active = (preferences.platforms ?? []).includes(pl.id);
+            return (
+              <button key={pl.id} onClick={() => togglePlatform(pl.id)}
+                className={["px-4 py-2 rounded-xl border text-sm transition flex items-center gap-2",
+                  active ? "bg-purple-600 border-purple-500 text-white font-semibold" : "bg-white/5 border-white/10 text-white/60 hover:text-white hover:bg-white/10"].join(" ")}
+              >
+                {pl.id === "steam" && Icons.steam("w-4 h-4")}
+                {pl.label}
+              </button>
+            );
+          })}
+        </div>
       </section>
       <section className="rounded-2xl bg-black/20 border border-white/10 p-5">
         <h3 className="font-semibold">Play Style</h3>

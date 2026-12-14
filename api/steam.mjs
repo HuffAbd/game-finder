@@ -64,17 +64,34 @@ export default async function handler(req, res) {
       return res.status(200).json({ steamid: data.response.steamid });
     }
 
-    // ── Get owned games ───────────────────────────────────────────────────────
+    // ── Get owned games (+ recently played Family Shared games) ──────────────
     if (action === "games") {
       if (!STEAM_KEY) return res.status(500).json({ error: "STEAM_API is not configured" });
       if (!steamid || !STEAM_ID_RE.test(String(steamid))) {
         return res.status(400).json({ error: "Invalid or missing steamid param" });
       }
-      const data = await fetchJSON(
-        `${STEAM_API}/IPlayerService/GetOwnedGames/v1/?key=${STEAM_KEY}&steamid=${steamid}` +
-        `&include_appinfo=true&include_played_free_games=true&format=json`
-      );
-      const games = data.response?.games ?? [];
+      const [ownedRes, recentRes] = await Promise.all([
+        fetchJSON(
+          `${STEAM_API}/IPlayerService/GetOwnedGames/v1/?key=${STEAM_KEY}&steamid=${steamid}` +
+          `&include_appinfo=true&include_played_free_games=true&format=json`
+        ),
+        fetchJSON(
+          `${STEAM_API}/IPlayerService/GetRecentlyPlayedGames/v1/?key=${STEAM_KEY}&steamid=${steamid}&format=json`
+        ).catch(() => ({ response: { games: [] } })),
+      ]);
+
+      const byAppId = new Map();
+      for (const g of ownedRes.response?.games ?? []) {
+        byAppId.set(g.appid, g);
+      }
+      // Merge recently played games (includes Family Shared titles played in the last 2 weeks)
+      for (const g of recentRes.response?.games ?? []) {
+        if (!byAppId.has(g.appid)) {
+          byAppId.set(g.appid, g);
+        }
+      }
+
+      const games = [...byAppId.values()];
       if (!games.length) return res.status(200).json({ games: [], private: true });
 
       const cleaned = games
