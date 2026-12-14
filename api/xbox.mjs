@@ -140,14 +140,49 @@ export default async function handler(req, res) {
         });
       }
 
-      const games = titles
-        .filter((t) => t?.name && (!t.type || t.type === "Game"))
-        .map((t) => ({
-          id: String(t.titleId ?? ""),
-          name: t.name,
-          hours: 0,
-          background: t.displayImage || null,
-        }));
+      const validTitles = titles.filter((t) => t?.name && (!t.type || t.type === "Game"));
+
+      // Batch-fetch MinutesPlayed via /v2/player/stats (chunks of 50 titles)
+      const hoursByTitleId = new Map();
+      const titleIds = [...new Set(validTitles.map((t) => String(t.titleId ?? "")).filter(Boolean))];
+      for (let i = 0; i < titleIds.length; i += 50) {
+        const chunk = titleIds.slice(i, i + 50);
+        try {
+          const sr = await fetch(`${XBL_BASE}/player/stats`, {
+            method: "POST",
+            headers: { ...headers, "Content-Type": "application/json" },
+            body: JSON.stringify({
+              xuids: [id],
+              stats: chunk.map((titleId) => ({ name: "MinutesPlayed", titleId })),
+            }),
+          });
+          if (!sr.ok) continue;
+          const sraw = await sr.json().catch(() => null);
+          const sdata = sraw?.content && typeof sraw.content === "object" ? sraw.content : sraw;
+          const collections = sdata?.statlistscollection ?? [];
+          for (const col of collections) {
+            for (const st of col?.stats ?? []) {
+              const tid = String(st?.titleid ?? st?.titleId ?? "");
+              const mins = Number(st?.value ?? 0);
+              if (tid && Number.isFinite(mins) && mins > 0) {
+                hoursByTitleId.set(tid, Math.round(mins / 60));
+              }
+            }
+          }
+        } catch { /* ignore stats chunk failure */ }
+      }
+
+      const games = validTitles
+        .map((t) => {
+          const tid = String(t.titleId ?? "");
+          return {
+            id: tid,
+            name: t.name,
+            hours: hoursByTitleId.get(tid) ?? 0,
+            background: t.displayImage || null,
+          };
+        })
+        .sort((a, b) => b.hours - a.hours);
 
       res.setHeader("Cache-Control", "public, s-maxage=300, stale-while-revalidate=600");
       return res.status(200).json({ games });

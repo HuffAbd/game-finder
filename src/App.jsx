@@ -198,6 +198,10 @@ function mergeGameEntries(a, b) {
     ...(b.sources ?? (b.source ? [b.source] : [])),
   ])];
 
+  const mergedGenres = (primary.genres?.length ?? 0) >= (secondary.genres?.length ?? 0)
+    ? (primary.genres ?? [])
+    : (secondary.genres ?? []);
+
   return {
     ...secondary,
     ...primary,
@@ -205,12 +209,11 @@ function mergeGameEntries(a, b) {
     hours: combinedHours,
     accountHours: accountKeys.length > 0 ? mergedAccountHours : undefined,
     sources: sources.length > 0 ? sources : undefined,
-    genres: (primary.genres?.length ?? 0) >= (secondary.genres?.length ?? 0)
-      ? (primary.genres ?? [])
-      : (secondary.genres ?? []),
+    genres: mergedGenres,
     background: primary.background || secondary.background || null,
     rawgId: primary.rawgId || secondary.rawgId || null,
     appid: primary.appid ?? secondary.appid ?? null,
+    enriched: Boolean(a.enriched || b.enriched || mergedGenres.length > 0),
     isNonGame: Boolean(primary.isNonGame && secondary.isNonGame),
   };
 }
@@ -2246,7 +2249,7 @@ function LibraryItem({ game, onRate, onRemove, onHours }) {
             {game.isNonGame && (
               <span className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-600/40 border border-zinc-500/30 text-zinc-400 shrink-0">Tool/DLC</span>
             )}
-            {game.enriched === false && game.source === "steam" && (
+            {game.enriched === false && (!game.genres || game.genres.length === 0) && (
               <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-600/20 border border-amber-500/30 text-amber-400 shrink-0 animate-pulse">Matching…</span>
             )}
           </div>
