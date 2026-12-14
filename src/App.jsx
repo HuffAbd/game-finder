@@ -226,43 +226,68 @@ export default function App() {
   const [aiError, setAiError]         = useState("");
   const [aiLastRun, setAiLastRun]     = useState(() => saved?.aiLastRun ?? null);
 
+  const [dbSyncedFor, setDbSyncedFor] = useState(null);
+
+  // persist to localStorage immediately; debounce DB writes until initial DB sync completes
   useEffect(() => {
     saveState({ preferences, library, steamProfile, aiRecs, aiLastRun });
-    if (steamProfile) {
-      try {
-        fetch(`${STEAM_PROXY}/api/steam?action=savestate`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ steamId: steamProfile.steamid, library, preferences }),
-        });
-      } catch { /* ignore */ }
-    }
-  }, [preferences, library, steamProxyUrl, steamProfile, aiRecs, aiLastRun]);
+    if (!steamProfile || dbSyncedFor !== steamProfile.steamid) return;
+    const timer = setTimeout(() => {
+      fetch(`${STEAM_PROXY}/api/steam?action=savestate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          steamId: steamProfile.steamid,
+          profile: steamProfile,
+          library,
+          preferences,
+        }),
+      }).catch(() => { /* ignore */ });
+    }, 800);
+    return () => clearTimeout(timer);
+  }, [preferences, library, steamProfile, aiRecs, aiLastRun, dbSyncedFor]);
 
-  // one-time startup sync: if the DB has more games than localStorage, merge them in
+  // sync from DB whenever a Steam profile is loaded or newly connected
   useEffect(() => {
-    const profile = saved?.steamProfile;
-    if (!profile) return;
+    const steamId = steamProfile?.steamid;
+    if (!steamId) {
+      setDbSyncedFor(null);
+      return;
+    }
+    let cancelled = false;
     (async () => {
       try {
         const r = await fetch(
-          `${STEAM_PROXY}/api/steam?action=getstate&steamId=${profile.steamid}`
+          `${STEAM_PROXY}/api/steam?action=getstate&steamId=${steamId}`
         );
-        if (!r.ok) return;
-        const { library: dbLibrary } = await r.json();
-        if (!Array.isArray(dbLibrary) || dbLibrary.length === 0) return;
-        setLibrary((prev) => {
-          if (dbLibrary.length <= prev.length) return prev;
-          // prefer DB version for any game that appears in both (matched by title)
-          const dbByTitle = new Map(dbLibrary.map((g) => [g.title.toLowerCase(), g]));
-          const merged = prev.map((g) => dbByTitle.get(g.title.toLowerCase()) ?? g);
-          const mergedTitles = new Set(merged.map((g) => g.title.toLowerCase()));
-          const extra = dbLibrary.filter((g) => !mergedTitles.has(g.title.toLowerCase()));
-          return [...extra, ...merged];
-        });
+        if (!r.ok || cancelled) return;
+        const { library: dbLibrary, preferences: dbPrefs } = await r.json();
+        if (Array.isArray(dbLibrary) && dbLibrary.length > 0) {
+          setLibrary((prev) => {
+            const byTitle = new Map();
+            for (const g of prev) byTitle.set(g.title.trim().toLowerCase(), g);
+            for (const g of dbLibrary) {
+              const key = g.title.trim().toLowerCase();
+              const existing = byTitle.get(key);
+              if (!existing || g.rating > existing.rating || (g.genres?.length ?? 0) > (existing.genres?.length ?? 0)) {
+                byTitle.set(key, g);
+              }
+            }
+            return [...byTitle.values()];
+          });
+        }
+        if (dbPrefs && (dbPrefs.genreSlugs?.length || dbPrefs.playStyles?.length)) {
+          setPreferences((prev) => (
+            prev.genreSlugs.length === 0 && prev.playStyles.length === 0 ? dbPrefs : prev
+          ));
+        }
       } catch { /* ignore */ }
+      finally {
+        if (!cancelled) setDbSyncedFor(steamId);
+      }
     })();
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+    return () => { cancelled = true; };
+  }, [steamProfile?.steamid]);
 
   useEffect(() => {
     fetchGenres().then((g) => { setRawgGenres(g); setGenresLoaded(true); }).catch(() => {});

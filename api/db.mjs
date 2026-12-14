@@ -62,37 +62,58 @@ export async function saveUser(profile) {
 }
 
 export async function saveLibrary(steamId, libraryArray) {
-  // Turso doesn't support multi-statement transactions in a single execute call,
-  // so we batch with individual statements inside a transaction
-  const statements = libraryArray.map((g) => ({
-    sql: `
-      INSERT INTO library (id, user_steam_id, rawg_id, title, background, genres, hours, rating, source, appid, is_non_game)
-      VALUES (:id, :user_steam_id, :rawg_id, :title, :background, :genres, :hours, :rating, :source, :appid, :is_non_game)
-      ON CONFLICT(id) DO UPDATE SET
-        rawg_id     = excluded.rawg_id,
-        title       = excluded.title,
-        background  = excluded.background,
-        genres      = excluded.genres,
-        hours       = excluded.hours,
-        rating      = excluded.rating,
-        source      = excluded.source,
-        appid       = excluded.appid,
-        is_non_game = excluded.is_non_game
-    `,
-    args: {
-      id:            g.id,
-      user_steam_id: steamId,
-      rawg_id:       g.rawgId ?? null,
-      title:         g.title,
-      background:    g.background ?? null,
-      genres:        JSON.stringify(g.genres ?? []),
-      hours:         g.hours ?? 0,
-      rating:        g.rating ?? 0,
-      source:        g.source ?? null,
-      appid:         g.appid ?? null,
-      is_non_game:   g.isNonGame ? 1 : 0,
+  // Deduplicate by lowercase title so the DB never stores duplicate games for a user
+  const byTitle = new Map();
+  for (const g of libraryArray) {
+    if (!g?.title) continue;
+    const key = g.title.trim().toLowerCase();
+    const existing = byTitle.get(key);
+    if (!existing || (g.rating ?? 0) > (existing.rating ?? 0) || (g.genres?.length ?? 0) > (existing.genres?.length ?? 0)) {
+      byTitle.set(key, g);
+    }
+  }
+  const uniqueGames = [...byTitle.values()];
+
+  // Replace this user's library atomically in a single write transaction so
+  // removed games are deleted and any legacy duplicate rows are cleaned up.
+  const statements = [
+    {
+      sql: 'DELETE FROM library WHERE user_steam_id = ?',
+      args: [steamId],
     },
-  }));
+    ...uniqueGames.map((g) => {
+      const stableId = `${steamId}:${g.appid ?? g.rawgId ?? g.title.trim().toLowerCase()}`;
+      return {
+        sql: `
+          INSERT INTO library (id, user_steam_id, rawg_id, title, background, genres, hours, rating, source, appid, is_non_game)
+          VALUES (:id, :user_steam_id, :rawg_id, :title, :background, :genres, :hours, :rating, :source, :appid, :is_non_game)
+          ON CONFLICT(id) DO UPDATE SET
+            rawg_id     = excluded.rawg_id,
+            title       = excluded.title,
+            background  = excluded.background,
+            genres      = excluded.genres,
+            hours       = excluded.hours,
+            rating      = excluded.rating,
+            source      = excluded.source,
+            appid       = excluded.appid,
+            is_non_game = excluded.is_non_game
+        `,
+        args: {
+          id:            stableId,
+          user_steam_id: steamId,
+          rawg_id:       g.rawgId ?? null,
+          title:         g.title,
+          background:    g.background ?? null,
+          genres:        JSON.stringify(g.genres ?? []),
+          hours:         g.hours ?? 0,
+          rating:        g.rating ?? 0,
+          source:        g.source ?? null,
+          appid:         g.appid ?? null,
+          is_non_game:   g.isNonGame ? 1 : 0,
+        },
+      };
+    }),
+  ];
 
   await db.batch(statements, 'write');
 }
@@ -137,18 +158,28 @@ export async function getFullState(steamId) {
 
   const user = userRes.rows[0] ?? null;
 
-  const library = libraryRes.rows.map((g) => ({
-    id:         g.id,
-    rawgId:     g.rawg_id,
-    title:      g.title,
-    background: g.background,
-    genres:     JSON.parse(g.genres ?? '[]'),
-    hours:      g.hours,
-    rating:     g.rating,
-    source:     g.source,
-    appid:      g.appid,
-    isNonGame:  g.is_non_game === 1,
-  }));
+  // Deduplicate by lowercase title in case legacy duplicate rows exist
+  const libraryByTitle = new Map();
+  for (const g of libraryRes.rows) {
+    const item = {
+      id:         g.id,
+      rawgId:     g.rawg_id,
+      title:      g.title,
+      background: g.background,
+      genres:     JSON.parse(g.genres ?? '[]'),
+      hours:      g.hours,
+      rating:     g.rating,
+      source:     g.source,
+      appid:      g.appid,
+      isNonGame:  g.is_non_game === 1,
+    };
+    const key = item.title.trim().toLowerCase();
+    const prev = libraryByTitle.get(key);
+    if (!prev || item.rating > prev.rating || item.genres.length > prev.genres.length || item.hours > prev.hours) {
+      libraryByTitle.set(key, item);
+    }
+  }
+  const library = [...libraryByTitle.values()];
 
   const prefRow = prefRes.rows[0];
   const preferences = prefRow
