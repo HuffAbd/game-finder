@@ -1,7 +1,53 @@
 import { useEffect, useMemo, useState, useRef } from "react";
 
 const steamHeaderUrl = (appid) =>
-  `https://cdn.akamai.steamstatic.com/steam/apps/${appid}/header.jpg`;
+  `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${appid}/header.jpg`;
+
+function buildImageCandidates(src, appid, fallbackSrc) {
+  const candidates = [];
+  const push = (url) => {
+    if (url && !url.includes("media.steampowered.com/steamapp/") && !candidates.includes(url)) {
+      candidates.push(url);
+    }
+  };
+  push(src);
+  if (appid) {
+    push(`https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${appid}/header.jpg`);
+    push(`https://cdn.akamai.steamstatic.com/steam/apps/${appid}/header.jpg`);
+    push(`https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${appid}/capsule_231x87.jpg`);
+  }
+  push(fallbackSrc);
+  return candidates;
+}
+
+// resilient game artwork component: cycles through Steam CDN + RAWG fallbacks before showing placeholder
+function GameImage({ src, appid, fallbackSrc, alt, className, placeholderClassName }) {
+  const candidates = useMemo(
+    () => buildImageCandidates(src, appid, fallbackSrc),
+    [src, appid, fallbackSrc]
+  );
+  const [idx, setIdx] = useState(0);
+  const candidateKey = candidates.join("|");
+  const [prevKey, setPrevKey] = useState(candidateKey);
+  if (prevKey !== candidateKey) {
+    setPrevKey(candidateKey);
+    setIdx(0);
+  }
+
+  const currentSrc = candidates[idx];
+  if (!currentSrc) {
+    return <div className={placeholderClassName}>🎮</div>;
+  }
+  return (
+    <img
+      src={currentSrc}
+      alt={alt}
+      loading="lazy"
+      onError={() => setIdx((i) => i + 1)}
+      className={className}
+    />
+  );
+}
 
 // rawg — game search, genres, cover art (proxied through /api/rawg)
 async function rawgFetch(path, params = {}) {
@@ -337,7 +383,7 @@ export default function App() {
       if (genres.length > 0 || isNonGame) {
         updates.set(entry.id, {
           genres,
-          background: entry.appid ? steamHeaderUrl(entry.appid) : (steamData?.background ?? entry.background),
+          background: steamData?.background ?? (entry.appid ? steamHeaderUrl(entry.appid) : entry.background),
           enriched: true,
           isNonGame,
         });
@@ -361,7 +407,7 @@ export default function App() {
               ...g,
               rawgId: rawgData ? String(rawgData.id) : g.rawgId,
               genres,
-              background: g.appid ? steamHeaderUrl(g.appid) : (rawgData?.background_image ?? steamData?.background ?? g.background),
+              background: steamData?.background ?? rawgData?.background_image ?? (g.appid ? steamHeaderUrl(g.appid) : g.background),
               enriched: true,
               isNonGame: Boolean(steamData?.type && steamData.type !== "game"),
             }
@@ -597,24 +643,26 @@ function AiRecommendationsTab({ recs, loading, error, lastRun, library, ratedCou
 
 function AiRecCard({ rec, inLibrary, onAdd }) {
   const [expanded, setExpanded] = useState(false);
-  const [imgError, setImgError] = useState(false);
   const g = rec.rawgData;
   const score = g?.metacritic;
   const scoreColor = score >= 75 ? "text-green-400" : score >= 50 ? "text-yellow-400" : "text-red-400";
   const steamUrl = rec.appid
     ? `https://store.steampowered.com/app/${rec.appid}`
     : `https://store.steampowered.com/search/?term=${encodeURIComponent(rec.title)}`;
-  const thumbnail = rec.appid ? steamHeaderUrl(rec.appid) : g?.background_image;
 
   return (
     <div className="group rounded-2xl bg-black/30 border border-white/10 overflow-hidden hover:border-white/20 transition">
       <div className="flex gap-0">
         {/* thumbnail, links to steam */}
         <a href={steamUrl} target="_blank" rel="noopener noreferrer" className="relative w-28 sm:w-36 shrink-0 overflow-hidden">
-          {thumbnail && !imgError
-            ? <img src={thumbnail} alt={rec.title} onError={() => setImgError(true)} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" />
-            : <div className="w-full h-full min-h-25 bg-white/5 flex items-center justify-center text-3xl">🎮</div>
-          }
+          <GameImage
+            src={rec.appid ? steamHeaderUrl(rec.appid) : g?.background_image}
+            appid={rec.appid}
+            fallbackSrc={g?.background_image}
+            alt={rec.title}
+            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+            placeholderClassName="w-full h-full min-h-25 bg-white/5 flex items-center justify-center text-3xl"
+          />
           <div className="absolute inset-0 bg-linear-to-r from-transparent to-black/60" />
         </a>
 
@@ -985,10 +1033,13 @@ function LibraryItem({ game, onRate, onRemove, onHours }) {
     <div className="rounded-xl bg-black/30 border border-white/10 overflow-hidden">
       <div className="flex items-start gap-3 p-3">
         <a href={gameUrl} target="_blank" rel="noopener noreferrer" className="shrink-0">
-          {game.background
-            ? <img src={game.background} alt={game.title} className="h-14 w-20 rounded-lg object-cover hover:opacity-80 transition" />
-            : <div className="h-14 w-20 rounded-lg bg-white/5 flex items-center justify-center text-xl hover:bg-white/10 transition">🎮</div>
-          }
+          <GameImage
+            src={game.background}
+            appid={game.appid}
+            alt={game.title}
+            className="h-14 w-20 rounded-lg object-cover hover:opacity-80 transition"
+            placeholderClassName="h-14 w-20 rounded-lg bg-white/5 flex items-center justify-center text-xl hover:bg-white/10 transition"
+          />
         </a>
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2 flex-wrap">

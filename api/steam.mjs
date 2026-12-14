@@ -13,7 +13,7 @@ const VANITY_RE   = /^[a-zA-Z0-9_-]{1,64}$/;
 const MAX_LIBRARY_ITEMS = 2000;
 
 const steamHeaderUrl = (appid) =>
-  `https://cdn.akamai.steamstatic.com/steam/apps/${appid}/header.jpg`;
+  `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${appid}/header.jpg`;
 
 const toSlugList = (items = []) =>
   items.map((item) => item.description.toLowerCase().replace(/\s+/g, "-"));
@@ -27,7 +27,7 @@ function parseSteamApp(appid, app, includeExtended = false) {
     type: d.type, // "game" | "tool" | "dlc" | "demo" etc
     genres: toSlugList(d.genres),
     categories: toSlugList(d.categories),
-    background: steamHeaderUrl(appid),
+    background: d.header_image || steamHeaderUrl(appid),
   };
   if (!includeExtended) return base;
   return {

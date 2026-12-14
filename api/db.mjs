@@ -175,6 +175,11 @@ export async function savePreferences(steamId, preferences) {
   }
 }
 
+function normalizeBackground(url, appid) {
+  if (url && !url.includes('media.steampowered.com/steamapp/')) return url;
+  return appid ? `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${appid}/header.jpg` : null;
+}
+
 export async function getFullState(steamId) {
   const client = await getDb();
   const [userRes, libraryRes, prefRes] = await Promise.all([
@@ -192,7 +197,7 @@ export async function getFullState(steamId) {
       id:         g.id,
       rawgId:     g.rawg_id,
       title:      g.title,
-      background: g.background,
+      background: normalizeBackground(g.background, g.appid),
       genres:     safeJsonParse(g.genres, []),
       hours:      g.hours,
       rating:     g.rating,
