@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, useRef } from "react";
+import { memo, useCallback, useEffect, useMemo, useState, useRef } from "react";
 import { Show, SignInButton, SignUpButton, UserButton, useAuth } from "@clerk/react";
 
 // clean inline SVG icons (no external icon library needed)
@@ -380,10 +380,12 @@ function libraryEntryKey(g) {
   return `${g.source || "manual"}:${canonicalTitle(g.title)}`;
 }
 
+const NON_GAME_TITLE_RE = /\b(digital goodies|goodie pack|soundtrack|original score|art\s?book|wallpapers?|bonus content|dedicated server|public test|test server|benchmark|mod tools|sdk)\b/i;
+
 function dedupeLibrary(items) {
   const byKey = new Map();
   for (const g of items) {
-    if (!g?.title) continue;
+    if (!g?.title || NON_GAME_TITLE_RE.test(g.title)) continue;
     const key = libraryEntryKey(g);
     const existing = byKey.get(key);
     byKey.set(key, existing ? mergeGameEntries(existing, g) : g);
@@ -1104,18 +1106,18 @@ function AppContent({ auth }) {
     await enrichEntries(steamEntries, { forceRefreshArt: true });
   }
 
-  function rateGame(id, rating) {
+  const rateGame = useCallback((id, rating) => {
     setLibrary((prev) => prev.map((g) => g.id === id ? { ...g, rating } : g));
-  }
-  function removeGame(id) {
+  }, []);
+  const removeGame = useCallback((id) => {
     setLibrary((prev) => prev.filter((g) => g.id !== id));
-  }
-  function updateHours(id, hours) {
+  }, []);
+  const updateHours = useCallback((id, hours) => {
     setLibrary((prev) => prev.map((g) => g.id === id ? { ...g, hours: Number(hours) || 0 } : g));
-  }
-  function pruneOldGames(years) {
+  }, []);
+  const pruneOldGames = useCallback((years) => {
     setLibrary((prev) => prev.filter((g) => g.rating > 0 || !isOlderThanYears(g, years)));
-  }
+  }, []);
 
   const totalHours      = useMemo(() => library.reduce((s, g) => s + (g.hours || 0), 0), [library]);
   const steamGamesCount = useMemo(() => library.filter((g) => g.source === "steam").length, [library]);
@@ -1147,9 +1149,6 @@ function AppContent({ auth }) {
             </p>
           </div>
           <div className="flex items-center gap-3">
-            {steamProfiles[0]?.avatar && (
-              <img src={steamProfiles[0].avatar} alt={steamProfiles[0].name} title={`Steam: ${steamProfiles.map((p) => p.name).join(", ")}`} className="h-8 w-8 rounded-full border border-blue-500/50" />
-            )}
             {auth.enabled && (
               <>
                 <Show when="signed-out">
@@ -1769,10 +1768,13 @@ function LibraryTab({
   const [searchResults, setSearchResults] = useState([]);
   const [searching, setSearching]     = useState(false);
   const [refreshingArt, setRefreshingArt] = useState(false);
-  const [filterRated, setFilterRated] = useState(false);
-  const [sortBy, setSortBy]           = useState("recent");
-  const [pruneYears, setPruneYears]   = useState(5);
-  const debounceRef                   = useRef(null);
+  const [filterRated, setFilterRated]     = useState(false);
+  const [filterSource, setFilterSource]   = useState("all");
+  const [libraryFilter, setLibraryFilter] = useState("");
+  const [sortBy, setSortBy]               = useState("recent");
+  const [pruneYears, setPruneYears]       = useState(5);
+  const [visibleLimit, setVisibleLimit]   = useState(40);
+  const debounceRef                       = useRef(null);
 
   async function handleRefreshCovers() {
     setRefreshingArt(true);
@@ -1794,13 +1796,21 @@ function LibraryTab({
   }
 
   const visible = useMemo(() => {
-    let items = [...library];
+    let items = library;
+    if (filterSource !== "all") items = items.filter((g) => g.source === filterSource);
     if (filterRated) items = items.filter((g) => g.rating > 0);
-    if (sortBy === "hours")  items.sort((a, b) => b.hours - a.hours);
-    else if (sortBy === "rating") items.sort((a, b) => b.rating - a.rating);
-    else if (sortBy === "title")  items.sort((a, b) => a.title.localeCompare(b.title));
+    if (libraryFilter.trim()) {
+      const q = libraryFilter.trim().toLowerCase();
+      items = items.filter((g) => g.title.toLowerCase().includes(q));
+    }
+    if (sortBy === "hours")  items = [...items].sort((a, b) => b.hours - a.hours);
+    else if (sortBy === "rating") items = [...items].sort((a, b) => b.rating - a.rating);
+    else if (sortBy === "title")  items = [...items].sort((a, b) => a.title.localeCompare(b.title));
     return items;
-  }, [library, filterRated, sortBy]);
+  }, [library, filterSource, filterRated, libraryFilter, sortBy]);
+
+  const displayed = useMemo(() => visible.slice(0, visibleLimit), [visible, visibleLimit]);
+  const remainingCount = visible.length - displayed.length;
 
   const hasAnyLastPlayed = useMemo(() => library.some((g) => Boolean(g.lastPlayed)), [library]);
   const oldGamesCount = useMemo(
@@ -1881,11 +1891,13 @@ function LibraryTab({
           </div>
           <div className="flex items-center gap-2 flex-wrap">
             {hasAnyLastPlayed && (
-              <div className="inline-flex items-center rounded-lg border border-white/10 bg-black/30 overflow-hidden">
+              <div
+                className="inline-flex items-center rounded-lg border border-white/10 bg-black/30 overflow-hidden"
+                title="Remove unrated games not played past this many years"
+              >
                 <select
                   value={pruneYears}
                   onChange={(e) => setPruneYears(Number(e.target.value))}
-                  title="Inactivity cutoff (years)"
                   className="text-xs bg-transparent px-2 py-1.5 outline-none text-white/70"
                 >
                   {PRUNE_YEAR_OPTIONS.map((y) => (
@@ -1924,14 +1936,54 @@ function LibraryTab({
             </select>
           </div>
         </div>
+        {/* quick filter bar for large libraries */}
+        {library.length > 10 && (
+          <div className="mt-3 flex items-center gap-2 flex-wrap">
+            <input
+              value={libraryFilter}
+              onChange={(e) => { setLibraryFilter(e.target.value); setVisibleLimit(40); }}
+              placeholder="Filter your library…"
+              className="flex-1 min-w-44 rounded-lg bg-black/40 border border-white/10 px-3 py-1.5 text-xs outline-none placeholder:text-white/30"
+            />
+            <div className="flex items-center gap-1">
+              {[
+                { id: "all", label: "All" },
+                ...(steamGamesCount > 0 ? [{ id: "steam", label: `Steam (${steamGamesCount})` }] : []),
+                ...(gogGamesCount > 0 ? [{ id: "gog", label: `GOG (${gogGamesCount})` }] : []),
+                ...(xboxGamesCount > 0 ? [{ id: "xbox", label: `Xbox (${xboxGamesCount})` }] : []),
+              ].map((p) => (
+                <button
+                  key={p.id}
+                  onClick={() => { setFilterSource(p.id); setVisibleLimit(40); }}
+                  className={["text-[11px] px-2.5 py-1 rounded-lg border transition",
+                    filterSource === p.id
+                      ? "bg-white/10 border-white/20 text-white font-semibold"
+                      : "border-white/10 text-white/45 hover:text-white"].join(" ")}
+                >{p.label}</button>
+              ))}
+            </div>
+          </div>
+        )}
         {visible.length === 0 ? (
           <div className="mt-6 text-center text-white/40 text-sm py-8">
             {library.length === 0 ? "Add games using the search above or connect Steam." : "No games match filter."}
           </div>
         ) : (
-          <div className="mt-4 space-y-2">
-            {visible.map((g) => <LibraryItem key={g.id} game={g} onRate={onRate} onRemove={onRemove} onHours={onHours} />)}
-          </div>
+          <>
+            <div className="mt-4 space-y-2">
+              {displayed.map((g) => <LibraryItem key={g.id} game={g} onRate={onRate} onRemove={onRemove} onHours={onHours} />)}
+            </div>
+            {remainingCount > 0 && (
+              <div className="mt-4 flex items-center justify-center gap-2">
+                <button
+                  onClick={() => setVisibleLimit((n) => n + 60)}
+                  className="rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 px-4 py-2 text-xs font-semibold text-white/75 hover:text-white transition"
+                >
+                  Load more ({remainingCount} remaining)
+                </button>
+              </div>
+            )}
+          </>
         )}
       </section>
     </div>
@@ -2322,8 +2374,8 @@ function StarRating({ value, onChange }) {
   );
 }
 
-// single game row in the library
-function LibraryItem({ game, onRate, onRemove, onHours }) {
+// single game row in the library (memoized for smooth performance with 500+ games)
+const LibraryItem = memo(function LibraryItem({ game, onRate, onRemove, onHours }) {
   const [editing, setEditing] = useState(false);
   const [hoursVal, setHoursVal] = useState(String(game.hours || 0));
 
@@ -2391,4 +2443,4 @@ function LibraryItem({ game, onRate, onRemove, onHours }) {
       </div>
     </div>
   );
-}
+});

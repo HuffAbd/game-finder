@@ -9,6 +9,7 @@ const STEAM_KEY   = process.env.STEAM_API; // Steam Web API key from environment
 const STEAM_ID_RE = /^\d{17}$/;
 const APP_ID_RE   = /^\d{1,10}$/;
 const VANITY_RE   = /^[a-zA-Z0-9_-]{1,64}$/;
+const NON_GAME_RE = /\b(digital goodies|goodie pack|soundtrack|art\s?book|wallpapers?|bonus content|dedicated server|public test|test server|benchmark|sdk)\b/i;
 
 const steamHeaderUrl = (appid) =>
   `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${appid}/header.jpg`;
@@ -94,6 +95,7 @@ export default async function handler(req, res) {
       if (!games.length) return res.status(200).json({ games: [], private: true });
 
       const cleaned = games
+        .filter((g) => g?.name && !NON_GAME_RE.test(g.name))
         .map((g) => ({
           appid: g.appid,
           name: g.name,

@@ -4,6 +4,7 @@ import { applySecurity } from "./_security.mjs";
 
 const GOG_USER_RE = /^[a-zA-Z0-9_.-]{2,64}$/;
 const MAX_PAGES = 5;
+const NON_GAME_RE = /\b(digital goodies|goodie pack|soundtrack|original score|ost|art\s?book|wallpapers?|bonus content|dedicated server|public test|test server|benchmark|mod tools|sdk)\b/i;
 
 export default async function handler(req, res) {
   if (!applySecurity(req, res, { methods: "GET, OPTIONS", rateLimit: 30, windowMs: 60_000 })) {
@@ -73,7 +74,7 @@ export default async function handler(req, res) {
           lastPlayed: lastSession ? new Date(lastSession).toISOString() : null,
         };
       })
-      .filter((g) => g.name)
+      .filter((g) => g.name && !NON_GAME_RE.test(g.name))
       .sort((a, b) => b.hours - a.hours);
 
     res.setHeader("Cache-Control", "public, s-maxage=300, stale-while-revalidate=600");

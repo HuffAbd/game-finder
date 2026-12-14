@@ -5,6 +5,7 @@ import { applySecurity } from "./_security.mjs";
 const XBL_BASE = "https://api.xbl.io/v2";
 const GAMERTAG_RE = /^[a-zA-Z0-9 #_-]{1,32}$/;
 const XUID_RE = /^\d{10,20}$/;
+const NON_GAME_RE = /\b(digital goodies|goodie pack|soundtrack|art\s?book|wallpapers?|bonus content|dedicated server|public test|test server|beta|demo|trial|companion app)\b/i;
 
 function toHttps(url) {
   if (!url || typeof url !== "string") return null;
@@ -145,7 +146,9 @@ export default async function handler(req, res) {
         });
       }
 
-      const validTitles = titles.filter((t) => t?.name && (!t.type || t.type === "Game"));
+      const validTitles = titles.filter(
+        (t) => t?.name && (!t.type || t.type === "Game") && !NON_GAME_RE.test(t.name)
+      );
 
       // Batch-fetch MinutesPlayed via /v2/player/stats (chunks of 50 titles)
       const hoursByTitleId = new Map();
