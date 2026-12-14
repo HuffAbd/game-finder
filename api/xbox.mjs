@@ -6,6 +6,34 @@ const XBL_BASE = "https://xbl.io/api/v2";
 const GAMERTAG_RE = /^[a-zA-Z0-9 #_-]{1,32}$/;
 const XUID_RE = /^\d{10,20}$/;
 
+function extractXboxProfile(data, fallbackGt) {
+  if (!data || typeof data !== "object") return null;
+
+  // Format 1: { profileUsers: [{ id, settings: [{ id, value }] }] }
+  const pu = data.profileUsers?.[0];
+  if (pu?.id) {
+    const settings = Array.isArray(pu.settings) ? pu.settings : [];
+    const get = (k) => settings.find((s) => s.id === k)?.value;
+    return {
+      xuid: String(pu.id),
+      gamertag: get("Gamertag") || get("ModernGamertag") || fallbackGt,
+      avatar: get("GameDisplayPicRaw") || null,
+    };
+  }
+
+  // Format 2: { people: [{ xuid, gamertag, modernGamertag, displayPicRaw }] }
+  const person = data.people?.[0] ?? (data.xuid ? data : null);
+  if (person?.xuid) {
+    return {
+      xuid: String(person.xuid),
+      gamertag: person.gamertag || person.modernGamertag || fallbackGt,
+      avatar: person.displayPicRaw || null,
+    };
+  }
+
+  return null;
+}
+
 export default async function handler(req, res) {
   if (!applySecurity(req, res, { methods: "GET, OPTIONS", rateLimit: 30, windowMs: 60_000 })) {
     return;
@@ -31,33 +59,36 @@ export default async function handler(req, res) {
       if (!gt || !GAMERTAG_RE.test(gt)) {
         return res.status(400).json({ error: "Invalid or missing Xbox Gamertag." });
       }
-      // OpenXBL lookup: try /search/{gt} first, then /friends/search?gt={gt} (and strip # if modern gamertag)
       const variants = gt.includes("#") ? [gt, gt.replace("#", "")] : [gt];
-      let person = null;
+      let profile = null;
+      let authFailed = false;
       for (const candidate of variants) {
         for (const url of [
           `${XBL_BASE}/search/${encodeURIComponent(candidate)}`,
           `${XBL_BASE}/friends/search?gt=${encodeURIComponent(candidate)}`,
         ]) {
           const r = await fetch(url, { headers });
+          if (r.status === 401 || r.status === 403) {
+            authFailed = true;
+            continue;
+          }
           if (!r.ok) continue;
           const data = await r.json().catch(() => null);
-          const found = data?.people?.[0] ?? (data?.xuid ? data : null);
-          if (found?.xuid) {
-            person = found;
+          const parsed = extractXboxProfile(data, gt);
+          if (parsed) {
+            profile = parsed;
             break;
           }
         }
-        if (person) break;
+        if (profile) break;
       }
-      if (!person?.xuid) {
-        return res.status(404).json({ error: "Xbox Gamertag not found. Check spelling (if it has a # suffix, try with or without #)." });
+      if (!profile) {
+        if (authFailed) {
+          return res.status(502).json({ error: "OpenXBL rejected the API key. Double-check XBL_API_KEY in Vercel." });
+        }
+        return res.status(404).json({ error: "Xbox Gamertag not found. Check spelling (try with or without spaces/#)." });
       }
-      return res.status(200).json({
-        xuid: String(person.xuid),
-        gamertag: person.gamertag || person.modernGamertag || gt,
-        avatar: person.displayPicRaw || null,
-      });
+      return res.status(200).json(profile);
     }
 
     if (action === "games") {
@@ -65,14 +96,27 @@ export default async function handler(req, res) {
       if (!id || !XUID_RE.test(id)) {
         return res.status(400).json({ error: "Invalid or missing Xbox XUID." });
       }
-      const r = await fetch(`${XBL_BASE}/player/titleHistory/${id}`, { headers });
-      if (!r.ok) {
-        return res.status(r.status === 403 ? 403 : 502).json({
-          error: "Could not load Xbox games. Make sure your Xbox privacy settings allow others to see your game history.",
+
+      let titles = null;
+      for (const url of [
+        `${XBL_BASE}/achievements/player/${id}`,
+        `${XBL_BASE}/player/titleHistory/${id}`,
+      ]) {
+        const r = await fetch(url, { headers });
+        if (!r.ok) continue;
+        const data = await r.json().catch(() => null);
+        if (Array.isArray(data?.titles)) {
+          titles = data.titles;
+          break;
+        }
+      }
+
+      if (!titles) {
+        return res.status(502).json({
+          error: "Could not load Xbox games. Make sure your Xbox privacy setting for Game & app history is set to Everyone.",
         });
       }
-      const data = await r.json();
-      const titles = data?.titles ?? [];
+
       const games = titles
         .filter((t) => t?.name && (!t.type || t.type === "Game"))
         .map((t) => ({
