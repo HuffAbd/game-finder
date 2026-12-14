@@ -1,5 +1,78 @@
 import { useEffect, useMemo, useState, useRef } from "react";
 
+// clean inline SVG icons (no external icon library needed)
+const Icons = {
+  steam: (cls = "w-6 h-6") => (
+    <svg viewBox="0 0 24 24" fill="currentColor" className={cls} aria-hidden="true">
+      <path d="M11.979 0C5.678 0 .511 4.86.022 11.037l6.432 2.658a3.387 3.387 0 0 1 1.912-.59c.064 0 .125.004.188.006l2.861-4.142V8.91a4.528 4.528 0 0 1 4.524-4.524c2.494 0 4.524 2.031 4.524 4.527s-2.03 4.525-4.524 4.525h-.105l-4.076 2.911c0 .052.004.105.004.159 0 1.875-1.515 3.396-3.39 3.396-1.635 0-3.016-1.173-3.331-2.727L.436 15.27C1.862 20.307 6.486 24 11.979 24c6.627 0 11.999-5.373 11.999-12S18.605 0 11.979 0zM7.54 18.21l-1.473-.61c.262.543.714.999 1.314 1.25 1.297.539 2.793-.076 3.332-1.375.263-.63.264-1.319.005-1.949s-.75-1.121-1.377-1.383c-.624-.26-1.29-.249-1.878-.03l1.523.63c.956.4 1.409 1.5 1.009 2.455-.397.957-1.497 1.41-2.454 1.012zm11.415-9.303a3.015 3.015 0 0 0-3.015-3.015 3.015 3.015 0 1 0 3.015 3.015zm-5.273-.005c0-1.252 1.013-2.266 2.265-2.266 1.249 0 2.266 1.014 2.266 2.266 0 1.251-1.017 2.265-2.266 2.265-1.253 0-2.265-1.014-2.265-2.265z" />
+    </svg>
+  ),
+  sparkles: (cls = "w-4 h-4") => (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={cls} aria-hidden="true">
+      <path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z" />
+      <path d="M20 3v4M22 5h-4M4 17v2M5 18H3" />
+    </svg>
+  ),
+  sliders: (cls = "w-4 h-4") => (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={cls} aria-hidden="true">
+      <line x1="21" x2="14" y1="4" y2="4" /><line x1="10" x2="3" y1="4" y2="4" />
+      <line x1="21" x2="12" y1="12" y2="12" /><line x1="8" x2="3" y1="12" y2="12" />
+      <line x1="21" x2="16" y1="20" y2="20" /><line x1="12" x2="3" y1="20" y2="20" />
+      <line x1="14" x2="14" y1="2" y2="6" /><line x1="8" x2="8" y1="10" y2="14" /><line x1="16" x2="16" y1="18" y2="22" />
+    </svg>
+  ),
+  library: (cls = "w-4 h-4") => (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={cls} aria-hidden="true">
+      <rect width="7" height="7" x="3" y="3" rx="1.5" /><rect width="7" height="7" x="14" y="3" rx="1.5" />
+      <rect width="7" height="7" x="14" y="14" rx="1.5" /><rect width="7" height="7" x="3" y="14" rx="1.5" />
+    </svg>
+  ),
+  refresh: (cls = "w-3.5 h-3.5") => (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={cls} aria-hidden="true">
+      <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" /><path d="M21 3v5h-5" />
+    </svg>
+  ),
+  image: (cls = "w-3.5 h-3.5") => (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={cls} aria-hidden="true">
+      <rect width="18" height="18" x="3" y="3" rx="2" /><circle cx="9" cy="9" r="2" /><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" />
+    </svg>
+  ),
+  star: (cls = "w-3.5 h-3.5") => (
+    <svg viewBox="0 0 24 24" fill="currentColor" className={cls} aria-hidden="true">
+      <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z" />
+    </svg>
+  ),
+  clock: (cls = "w-3.5 h-3.5") => (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={cls} aria-hidden="true">
+      <circle cx="12" cy="12" r="10" /><polyline points="12 6 12 12 16 14" />
+    </svg>
+  ),
+  gamepad: (cls = "w-6 h-6") => (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className={cls} aria-hidden="true">
+      <line x1="6" x2="10" y1="11" y2="11" /><line x1="8" x2="8" y1="9" y2="13" />
+      <line x1="15" x2="15.01" y1="12" y2="12" /><line x1="18" x2="18.01" y1="10" y2="10" />
+      <path d="M17.32 5H6.68a4 4 0 0 0-3.978 3.59c-.006.052-.01.101-.017.152C2.604 9.416 2 14.456 2 16a3 3 0 0 0 3 3c1 0 1.5-.5 2-1l1.414-1.414A2 2 0 0 1 9.828 16h4.344a2 2 0 0 1 1.414.586L17 18c.5.5 1 1 2 1a3 3 0 0 0 3-3c0-1.545-.604-6.584-.685-7.258-.007-.05-.011-.1-.017-.151A4 4 0 0 0 17.32 5z" />
+    </svg>
+  ),
+  user: (cls = "w-4 h-4") => (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={cls} aria-hidden="true">
+      <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2" /><circle cx="12" cy="7" r="4" />
+    </svg>
+  ),
+  users: (cls = "w-4 h-4") => (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={cls} aria-hidden="true">
+      <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" />
+      <path d="M22 21v-2a4 4 0 0 0-3-3.87" /><path d="M16 3.13a4 4 0 0 1 0 7.75" />
+    </svg>
+  ),
+  coop: (cls = "w-4 h-4") => (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={cls} aria-hidden="true">
+      <path d="M18 21a8 8 0 0 0-16 0" /><circle cx="10" cy="8" r="5" />
+      <path d="M22 20c0-3.37-2-6.5-4-8a5 5 0 0 0-.45-8.3" />
+    </svg>
+  ),
+};
+
 const steamHeaderUrl = (appid) =>
   `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${appid}/header.jpg`;
 
@@ -36,7 +109,7 @@ function GameImage({ src, appid, fallbackSrc, alt, className, placeholderClassNa
 
   const currentSrc = candidates[idx];
   if (!currentSrc) {
-    return <div className={placeholderClassName}>🎮</div>;
+    return <div className={placeholderClassName}>{Icons.gamepad("w-6 h-6 text-white/25")}</div>;
   }
   return (
     <img
@@ -297,9 +370,9 @@ function uid() {
 }
 
 const PLAY_STYLES = [
-  { id: "singleplayer", label: "Solo", icon: "🎧" },
-  { id: "multiplayer",  label: "Multiplayer", icon: "👥" },
-  { id: "co-op",        label: "Co-op", icon: "🤝" },
+  { id: "singleplayer", label: "Solo", icon: "user" },
+  { id: "multiplayer",  label: "Multiplayer", icon: "users" },
+  { id: "co-op",        label: "Co-op", icon: "coop" },
 ];
 
 // main app — all state lives here
@@ -634,17 +707,30 @@ export default function App() {
         </div>
 
         {/* tab switcher */}
-        <div className="mt-6 rounded-full bg-white/5 border border-white/10 p-1 flex backdrop-blur-xl">
+        <div className="mt-6 rounded-2xl bg-white/[0.04] border border-white/10 p-1.5 flex gap-1 backdrop-blur-xl">
           {[
-            { id: "recommendations", label: "🤖 AI Picks" },
-            { id: "preferences",     label: "⚙️ Preferences" },
-            { id: "library",         label: `📚 Library (${library.length})` },
-          ].map((t) => (
-            <button key={t.id} onClick={() => setTab(t.id)}
-              className={["flex-1 rounded-full py-2 text-sm transition px-3 min-w-0 truncate",
-                tab === t.id ? "bg-white/10 text-white border border-white/15" : "text-white/50 hover:bg-white/5 hover:text-white"].join(" ")}
-            >{t.label}</button>
-          ))}
+            { id: "recommendations", label: "AI Picks", icon: Icons.sparkles("w-4 h-4") },
+            { id: "preferences",     label: "Preferences", icon: Icons.sliders("w-4 h-4") },
+            { id: "library",         label: `Library`, badge: library.length, icon: Icons.library("w-4 h-4") },
+          ].map((t) => {
+            const active = tab === t.id;
+            return (
+              <button key={t.id} onClick={() => setTab(t.id)}
+                className={["flex-1 rounded-xl py-2.5 text-sm font-medium transition px-3 min-w-0 flex items-center justify-center gap-2",
+                  active
+                    ? "bg-purple-600/25 text-white border border-purple-400/30 shadow-sm shadow-purple-950/50"
+                    : "text-white/55 hover:bg-white/5 hover:text-white border border-transparent"].join(" ")}
+              >
+                <span className={active ? "text-purple-300" : "text-white/40"}>{t.icon}</span>
+                <span className="truncate">{t.label}</span>
+                {t.badge !== undefined && (
+                  <span className={["text-[11px] px-1.5 py-0.5 rounded-md font-semibold",
+                    active ? "bg-purple-400/20 text-purple-200" : "bg-white/5 text-white/40"].join(" ")}
+                  >{t.badge}</span>
+                )}
+              </button>
+            );
+          })}
         </div>
 
         {/* active tab content */}
@@ -699,7 +785,8 @@ function AiRecommendationsTab({ recs, loading, error, lastRun, library, ratedCou
       <div className="flex items-start justify-between gap-4 flex-wrap">
         <div>
           <h2 className="text-lg font-bold flex items-center gap-2">
-            🤖 AI Game Recommendations
+            <span className="text-purple-400">{Icons.sparkles("w-5 h-5")}</span>
+            AI Game Recommendations
             <span className="text-xs font-normal px-2 py-0.5 rounded-full bg-purple-500/20 border border-purple-400/30 text-purple-300">Gemini 3.5 Flash</span>
           </h2>
           <p className="text-sm text-white/50 mt-1">
@@ -714,9 +801,11 @@ function AiRecommendationsTab({ recs, loading, error, lastRun, library, ratedCou
           className="shrink-0 rounded-xl bg-purple-600 hover:bg-purple-500 disabled:opacity-40 disabled:cursor-not-allowed px-5 py-2.5 text-sm font-semibold transition flex items-center gap-2"
         >
           {loading ? (
-            <><span className="animate-spin">⟳</span> Thinking…</>
+            <>{Icons.refresh("w-4 h-4 animate-spin")} Thinking…</>
+          ) : recs.length > 0 ? (
+            <>{Icons.refresh("w-4 h-4")} Regenerate</>
           ) : (
-            <>{recs.length > 0 ? "🔄 Regenerate" : "✨ Generate"}</>
+            <>{Icons.sparkles("w-4 h-4")} Generate</>
           )}
         </button>
       </div>
@@ -724,7 +813,9 @@ function AiRecommendationsTab({ recs, loading, error, lastRun, library, ratedCou
       {/* empty state when library is empty */}
       {!hasLibrary && (
         <div className="mt-6 rounded-2xl bg-black/20 border border-white/10 p-10 text-center">
-          <div className="text-4xl mb-3">📚</div>
+          <div className="mx-auto mb-3 h-12 w-12 rounded-2xl bg-white/5 border border-white/10 grid place-items-center text-white/40">
+            {Icons.library("w-6 h-6")}
+          </div>
           <h3 className="font-semibold">Add games to your library first</h3>
           <p className="text-sm text-white/50 mt-2 max-w-md mx-auto">
             Connect your Steam account or manually add games you've played. The AI analyses your actual play history to find patterns.
@@ -929,9 +1020,9 @@ function PreferencesTab({ preferences, setPreferences, rawgGenres, genresLoaded 
             const active = preferences.playStyles.includes(ps.id);
             return (
               <button key={ps.id} onClick={() => toggleStyle(ps.id)}
-                className={["px-4 py-2 rounded-xl border text-sm transition",
+                className={["px-4 py-2 rounded-xl border text-sm transition flex items-center gap-2",
                   active ? "bg-purple-600 border-purple-500 text-white font-semibold" : "bg-white/5 border-white/10 text-white/60 hover:text-white"].join(" ")}
-              >{ps.icon} {ps.label}</button>
+              >{Icons[ps.icon]("w-4 h-4")} {ps.label}</button>
             );
           })}
         </div>
@@ -1045,13 +1136,13 @@ function LibraryTab({ library, totalHours, ratedCount, libraryIds, onAdd, onRate
           <div className="flex items-center gap-2 flex-wrap">
             {steamGamesCount > 0 && (
               <button onClick={handleRefreshCovers} disabled={refreshingArt}
-                className="text-xs px-3 py-1.5 rounded-lg border border-white/10 text-white/50 hover:text-white disabled:opacity-40 transition"
-              >{refreshingArt ? "Refreshing…" : "🖼️ Refresh Covers"}</button>
+                className="text-xs px-3 py-1.5 rounded-lg border border-white/10 text-white/55 hover:text-white disabled:opacity-40 transition flex items-center gap-1.5"
+              >{Icons.image("w-3.5 h-3.5")} {refreshingArt ? "Refreshing…" : "Refresh Covers"}</button>
             )}
             <button onClick={() => setFilterRated((v) => !v)}
-              className={["text-xs px-3 py-1.5 rounded-lg border transition",
-                filterRated ? "bg-purple-600/30 border-purple-500/50 text-purple-300" : "border-white/10 text-white/50 hover:text-white"].join(" ")}
-            >⭐ Rated only</button>
+              className={["text-xs px-3 py-1.5 rounded-lg border transition flex items-center gap-1.5",
+                filterRated ? "bg-purple-600/30 border-purple-500/50 text-purple-300" : "border-white/10 text-white/55 hover:text-white"].join(" ")}
+            >{Icons.star("w-3.5 h-3.5 text-amber-400")} Rated only</button>
             <select value={sortBy} onChange={(e) => setSortBy(e.target.value)}
               className="text-xs rounded-lg bg-black/30 border border-white/10 px-3 py-1.5 outline-none text-white/70"
             >
@@ -1130,7 +1221,9 @@ function SteamConnectCard({ profile, setProfile, onImport, importedCount }) {
     <div className="rounded-2xl bg-linear-to-br from-blue-900/30 to-blue-950/30 border border-blue-500/20 p-5">
       <div className="flex items-center justify-between gap-3 mb-3">
         <div className="flex items-center gap-3">
-          <span className="text-2xl">🟦</span>
+          <div className="h-10 w-10 rounded-xl bg-blue-500/15 border border-blue-400/30 grid place-items-center text-blue-300 shrink-0">
+            {Icons.steam("w-6 h-6")}
+          </div>
           <div><div className="font-semibold text-sm">Connect Steam Account</div><div className="text-xs text-white/50">Enter your Steam profile URL or 17-digit ID</div></div>
         </div>
       </div>
@@ -1161,9 +1254,9 @@ function SteamConnectCard({ profile, setProfile, onImport, importedCount }) {
         </div>
         <div className="flex items-center gap-2">
           <button onClick={handleImport} disabled={importLoading}
-            className={["rounded-xl px-4 py-2 text-sm font-semibold transition disabled:opacity-50",
+            className={["rounded-xl px-4 py-2 text-sm font-semibold transition disabled:opacity-50 flex items-center gap-1.5",
               importDone ? "bg-white/5 hover:bg-white/10 border border-white/10 text-xs" : "bg-blue-600 hover:bg-blue-500 text-white"].join(" ")}
-          >{importLoading ? "Importing…" : importDone ? "🔄 Re-sync" : "Import Library"}</button>
+          >{importLoading ? "Importing…" : importDone ? <>{Icons.refresh("w-3.5 h-3.5")} Re-sync</> : "Import Library"}</button>
           <button onClick={handleDisconnect} className="text-xs text-white/30 hover:text-red-400 transition">Disconnect</button>
         </div>
       </div>
@@ -1245,7 +1338,9 @@ function LibraryItem({ game, onRate, onRemove, onHours }) {
                 <button onClick={() => setEditing(false)} className="text-red-400 hover:text-red-300">✕</button>
               </div>
             ) : (
-              <button onClick={() => { setHoursVal(String(game.hours || 0)); setEditing(true); }} className="hover:text-white/70 transition">🕐 {game.hours || 0}h played</button>
+              <button onClick={() => { setHoursVal(String(game.hours || 0)); setEditing(true); }} className="hover:text-white/70 transition flex items-center gap-1.5">
+                {Icons.clock("w-3.5 h-3.5")} {game.hours || 0}h played
+              </button>
             )}
           </div>
         </div>
