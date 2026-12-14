@@ -329,8 +329,16 @@ function buildRecommendationPrompt(library, preferences, previousRecs = [], hasS
     ? `Preferred genres: ${preferences.genreSlugs.join(", ")}`
     : "";
 
+  const prefSubgenres = preferences.subgenres?.length
+    ? `Specific subgenres wanted: ${preferences.subgenres.join(", ")}`
+    : "";
+
   const playStyle = preferences.playStyles?.length
     ? `Play style preferences: ${preferences.playStyles.join(", ")}`
+    : "";
+
+  const prefVibes = preferences.vibes?.length
+    ? `Desired vibe & pacing: ${preferences.vibes.join(", ")}`
     : "";
 
   const selectedPlatforms = (preferences.platforms ?? [])
@@ -364,7 +372,9 @@ HIGH PLAYTIME UNRATED GAMES (strong secondary signals):
 ${unratedLines || "None"}
 
 ${prefGenres}
+${prefSubgenres}
 ${playStyle}
+${prefVibes}
 ${platformRule}
 
 Games already in their library (DO NOT recommend these, nor remasters/editions of them):
@@ -426,6 +436,31 @@ const PLATFORMS = [
   { id: "switch",      label: "Nintendo Switch" },
 ];
 
+const GENRE_SUBGENRES = {
+  action: ["FPS", "Third-Person Shooter", "Soulslike", "Hack & Slash", "Stealth", "Extraction Shooter", "Survival", "Battle Royale", "Open World Action"],
+  "role-playing-games-rpg": ["Action RPG", "CRPG / Tactical", "JRPG", "Open World RPG", "MMORPG", "Roguelike RPG", "Dungeon Crawler"],
+  adventure: ["Story-Driven", "Atmospheric / Horror", "Metroidvania", "Point & Click", "Survival Adventure", "Open World"],
+  shooter: ["Tactical FPS", "Hero Shooter", "Extraction Shooter", "Looter Shooter", "Boomer Shooter", "Arena Shooter"],
+  strategy: ["RTS", "Turn-Based Strategy", "4X / Grand Strategy", "Tower Defense", "City Builder", "Deckbuilder"],
+  simulation: ["Base Building", "Colony Sim", "Farming / Cozy", "Life Sim", "Management / Tycoon", "Sandbox"],
+  indie: ["Roguelike / Roguelite", "Metroidvania", "Cozy / Chill", "Narrative / Mystery", "Precision Platformer", "Horror"],
+  puzzle: ["First-Person Puzzle", "Detective / Mystery", "Automation / Logic", "Co-op Puzzle"],
+  platformer: ["2D Platformer", "3D Platformer", "Metroidvania", "Precision Platformer"],
+};
+
+const VIBES = [
+  "Story-Driven",
+  "Chill / Cozy",
+  "Competitive",
+  "Challenging",
+  "Atmospheric / Dark",
+  "Short (<15h)",
+  "Endless / Replayable",
+  "Heavy Progression",
+  "Fast-Paced",
+  "Exploration",
+];
+
 // main app — all state lives here
 export default function App() {
   const saved = useMemo(() => loadState(), []);
@@ -439,6 +474,8 @@ export default function App() {
     playStyles: saved?.preferences?.playStyles ?? [],
     platforms:  saved?.preferences?.platforms  ?? [],
     dismissed:  saved?.preferences?.dismissed  ?? [],
+    subgenres:  saved?.preferences?.subgenres  ?? [],
+    vibes:      saved?.preferences?.vibes      ?? [],
   }));
 
   const [library, setLibrary] = useState(() =>
@@ -491,12 +528,14 @@ export default function App() {
         if (Array.isArray(dbLibrary) && dbLibrary.length > 0) {
           setLibrary((prev) => dedupeLibrary([...prev, ...dbLibrary]));
         }
-        if (dbPrefs && (dbPrefs.genreSlugs?.length || dbPrefs.playStyles?.length || dbPrefs.platforms?.length || dbPrefs.dismissed?.length)) {
+        if (dbPrefs && (dbPrefs.genreSlugs?.length || dbPrefs.playStyles?.length || dbPrefs.platforms?.length || dbPrefs.dismissed?.length || dbPrefs.subgenres?.length || dbPrefs.vibes?.length)) {
           setPreferences((prev) => ({
             genreSlugs: prev.genreSlugs.length ? prev.genreSlugs : (dbPrefs.genreSlugs ?? []),
             playStyles: prev.playStyles.length ? prev.playStyles : (dbPrefs.playStyles ?? []),
             platforms:  prev.platforms.length  ? prev.platforms  : (dbPrefs.platforms  ?? []),
             dismissed:  [...new Set([...(prev.dismissed ?? []), ...(dbPrefs.dismissed ?? [])])],
+            subgenres:  prev.subgenres.length  ? prev.subgenres  : (dbPrefs.subgenres  ?? []),
+            vibes:      prev.vibes.length      ? prev.vibes      : (dbPrefs.vibes      ?? []),
           }));
         }
       } catch { /* ignore */ }
@@ -1207,12 +1246,28 @@ function formatTimeAgo(iso) {
   return `${Math.floor(hrs / 24)}d ago`;
 }
 
-// genre + play style preferences tab
+// genre + play style + vibe preferences tab
 function PreferencesTab({ preferences, setPreferences, rawgGenres, genresLoaded }) {
+  const [expandedGenre, setExpandedGenre] = useState(null);
+
   function toggleGenre(slug) {
     setPreferences((p) => {
       const exists = p.genreSlugs.includes(slug);
       return { ...p, genreSlugs: exists ? p.genreSlugs.filter((x) => x !== slug) : [...p.genreSlugs, slug] };
+    });
+  }
+  function toggleSubgenre(sub) {
+    setPreferences((p) => {
+      const list = p.subgenres ?? [];
+      const exists = list.includes(sub);
+      return { ...p, subgenres: exists ? list.filter((x) => x !== sub) : [...list, sub] };
+    });
+  }
+  function toggleVibe(vibe) {
+    setPreferences((p) => {
+      const list = p.vibes ?? [];
+      const exists = list.includes(vibe);
+      return { ...p, vibes: exists ? list.filter((x) => x !== vibe) : [...list, vibe] };
     });
   }
   function toggleStyle(id) {
@@ -1228,29 +1283,106 @@ function PreferencesTab({ preferences, setPreferences, rawgGenres, genresLoaded 
       return { ...p, platforms: exists ? list.filter((x) => x !== id) : [...list, id] };
     });
   }
+
+  const expandedGenreObj = rawgGenres.find((g) => g.slug === expandedGenre);
+  const expandedSubs = expandedGenre ? (GENRE_SUBGENRES[expandedGenre] ?? []) : [];
+
   return (
     <div className="space-y-5">
       <div className="rounded-xl bg-purple-600/10 border border-purple-500/20 px-4 py-3 text-sm text-purple-300">
-        💡 These preferences are sent to Gemini as additional context. The AI primarily learns from your rated games — so the more you rate, the better the recommendations.
+        These preferences are sent to Gemini as additional context. The AI primarily learns from your rated games — so the more you rate, the better the recommendations.
       </div>
       <section className="rounded-2xl bg-black/20 border border-white/10 p-5">
         <h3 className="font-semibold">Favourite Genres</h3>
-        <p className="text-sm text-white/50 mt-0.5">Hint to the AI about genres you enjoy</p>
+        <p className="text-sm text-white/50 mt-0.5">Click a genre to select all of it, or click the arrow to pick specific subgenres</p>
         {!genresLoaded ? (
           <div className="mt-3 flex gap-2 flex-wrap">{Array.from({ length: 12 }).map((_, i) => <div key={i} className="h-6 w-16 rounded-full bg-white/5 animate-pulse" />)}</div>
         ) : (
-          <div className="mt-3 flex flex-wrap gap-2">
-            {rawgGenres.map((g) => {
-              const active = preferences.genreSlugs.includes(g.slug);
-              return (
-                <button key={g.slug} onClick={() => toggleGenre(g.slug)}
-                  className={["text-xs px-3 py-1.5 rounded-full border transition",
-                    active ? "bg-purple-600 border-purple-500 text-white font-semibold" : "bg-white/5 border-white/10 text-white/60 hover:text-white hover:bg-white/10"].join(" ")}
-                >{g.name}</button>
-              );
-            })}
-          </div>
+          <>
+            <div className="mt-3 flex flex-wrap gap-2">
+              {rawgGenres.map((g) => {
+                const subs = GENRE_SUBGENRES[g.slug] ?? [];
+                const activeSubs = subs.filter((s) => (preferences.subgenres ?? []).includes(s));
+                const active = preferences.genreSlugs.includes(g.slug);
+                const hasAny = active || activeSubs.length > 0;
+                const isOpen = expandedGenre === g.slug;
+                return (
+                  <div key={g.slug}
+                    className={["inline-flex items-center rounded-full border transition overflow-hidden",
+                      hasAny ? "bg-purple-600 border-purple-500 text-white" : "bg-white/5 border-white/10 text-white/60 hover:text-white hover:bg-white/10"].join(" ")}
+                  >
+                    <button onClick={() => toggleGenre(g.slug)}
+                      className={["text-xs py-1.5 transition", subs.length ? "pl-3 pr-1.5" : "px-3", hasAny ? "font-semibold" : ""].join(" ")}
+                    >
+                      {g.name}
+                      {activeSubs.length > 0 && (
+                        <span className="ml-1 text-[10px] opacity-80">({activeSubs.length})</span>
+                      )}
+                    </button>
+                    {subs.length > 0 && (
+                      <button
+                        onClick={() => setExpandedGenre(isOpen ? null : g.slug)}
+                        title={`Specify ${g.name} subgenres`}
+                        className={["pr-2.5 pl-1 py-1.5 border-l transition",
+                          hasAny ? "border-white/20 hover:bg-purple-500/50" : "border-white/10 hover:bg-white/10"].join(" ")}
+                      >
+                        <span className={["block transition-transform", isOpen ? "rotate-180" : ""].join(" ")}>
+                          {Icons.chevronDown("w-3 h-3")}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            {expandedGenreObj && expandedSubs.length > 0 && (
+              <div className="mt-3 rounded-xl bg-black/30 border border-white/10 p-3.5">
+                <div className="flex items-center justify-between gap-2 mb-2.5">
+                  <span className="text-xs font-medium text-white/70">{expandedGenreObj.name} subgenres</span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => toggleGenre(expandedGenreObj.slug)}
+                      className={["text-[11px] px-2.5 py-0.5 rounded-full border transition",
+                        preferences.genreSlugs.includes(expandedGenreObj.slug)
+                          ? "bg-purple-600 border-purple-500 text-white font-semibold"
+                          : "border-white/15 text-white/50 hover:text-white"].join(" ")}
+                    >
+                      {preferences.genreSlugs.includes(expandedGenreObj.slug) ? `✓ All ${expandedGenreObj.name}` : `All ${expandedGenreObj.name}`}
+                    </button>
+                    <button onClick={() => setExpandedGenre(null)} className="text-xs text-white/30 hover:text-white transition">✕</button>
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {expandedSubs.map((sub) => {
+                    const active = (preferences.subgenres ?? []).includes(sub);
+                    return (
+                      <button key={sub} onClick={() => toggleSubgenre(sub)}
+                        className={["text-xs px-2.5 py-1 rounded-full border transition",
+                          active ? "bg-purple-500/80 border-purple-400 text-white font-medium" : "bg-white/5 border-white/10 text-white/55 hover:text-white hover:bg-white/10"].join(" ")}
+                      >{sub}</button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </>
         )}
+      </section>
+      <section className="rounded-2xl bg-black/20 border border-white/10 p-5">
+        <h3 className="font-semibold">Vibe &amp; Pacing</h3>
+        <p className="text-sm text-white/50 mt-0.5">What kind of feel or length are you in the mood for?</p>
+        <div className="mt-3 flex flex-wrap gap-2">
+          {VIBES.map((vibe) => {
+            const active = (preferences.vibes ?? []).includes(vibe);
+            return (
+              <button key={vibe} onClick={() => toggleVibe(vibe)}
+                className={["text-xs px-3 py-1.5 rounded-full border transition",
+                  active ? "bg-purple-600 border-purple-500 text-white font-semibold" : "bg-white/5 border-white/10 text-white/60 hover:text-white hover:bg-white/10"].join(" ")}
+              >{vibe}</button>
+            );
+          })}
+        </div>
       </section>
       <section className="rounded-2xl bg-black/20 border border-white/10 p-5">
         <h3 className="font-semibold">Platforms</h3>

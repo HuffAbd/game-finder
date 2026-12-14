@@ -45,6 +45,8 @@ async function getDb() {
         play_styles   TEXT,
         platforms     TEXT,
         dismissed     TEXT,
+        subgenres     TEXT,
+        vibes         TEXT,
         updated_at    DATETIME DEFAULT CURRENT_TIMESTAMP
       );
 
@@ -52,7 +54,7 @@ async function getDb() {
       CREATE INDEX IF NOT EXISTS idx_preferences_user ON preferences(user_steam_id);
     `).then(async () => {
       // Safe migrations for existing databases
-      for (const col of ['platforms', 'dismissed']) {
+      for (const col of ['platforms', 'dismissed', 'subgenres', 'vibes']) {
         try {
           await db.execute(`ALTER TABLE preferences ADD COLUMN ${col} TEXT`);
         } catch { /* column already exists */ }
@@ -196,7 +198,7 @@ export async function savePreferences(steamId, preferences) {
     await client.execute({
       sql: `
         UPDATE preferences
-        SET genre_slugs = ?, play_styles = ?, platforms = ?, dismissed = ?, updated_at = CURRENT_TIMESTAMP
+        SET genre_slugs = ?, play_styles = ?, platforms = ?, dismissed = ?, subgenres = ?, vibes = ?, updated_at = CURRENT_TIMESTAMP
         WHERE user_steam_id = ?
       `,
       args: [
@@ -204,18 +206,22 @@ export async function savePreferences(steamId, preferences) {
         JSON.stringify(preferences.playStyles  ?? []),
         JSON.stringify(preferences.platforms   ?? []),
         JSON.stringify(preferences.dismissed   ?? []),
+        JSON.stringify(preferences.subgenres   ?? []),
+        JSON.stringify(preferences.vibes       ?? []),
         steamId,
       ],
     });
   } else {
     await client.execute({
-      sql:  'INSERT INTO preferences (user_steam_id, genre_slugs, play_styles, platforms, dismissed) VALUES (?, ?, ?, ?, ?)',
+      sql:  'INSERT INTO preferences (user_steam_id, genre_slugs, play_styles, platforms, dismissed, subgenres, vibes) VALUES (?, ?, ?, ?, ?, ?, ?)',
       args: [
         steamId,
         JSON.stringify(preferences.genreSlugs ?? []),
         JSON.stringify(preferences.playStyles  ?? []),
         JSON.stringify(preferences.platforms   ?? []),
         JSON.stringify(preferences.dismissed   ?? []),
+        JSON.stringify(preferences.subgenres   ?? []),
+        JSON.stringify(preferences.vibes       ?? []),
       ],
     });
   }
@@ -264,8 +270,10 @@ export async function getFullState(steamId) {
         playStyles: safeJsonParse(prefRow.play_styles, []),
         platforms:  safeJsonParse(prefRow.platforms,   []),
         dismissed:  safeJsonParse(prefRow.dismissed,   []),
+        subgenres:  safeJsonParse(prefRow.subgenres,   []),
+        vibes:      safeJsonParse(prefRow.vibes,       []),
       }
-    : { genreSlugs: [], playStyles: [], platforms: [], dismissed: [] };
+    : { genreSlugs: [], playStyles: [], platforms: [], dismissed: [], subgenres: [], vibes: [] };
 
   return { user, library, preferences };
 }
