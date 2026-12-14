@@ -8,6 +8,17 @@ const Icons = {
       <path d="M11.979 0C5.678 0 .511 4.86.022 11.037l6.432 2.658a3.387 3.387 0 0 1 1.912-.59c.064 0 .125.004.188.006l2.861-4.142V8.91a4.528 4.528 0 0 1 4.524-4.524c2.494 0 4.524 2.031 4.524 4.527s-2.03 4.525-4.524 4.525h-.105l-4.076 2.911c0 .052.004.105.004.159 0 1.875-1.515 3.396-3.39 3.396-1.635 0-3.016-1.173-3.331-2.727L.436 15.27C1.862 20.307 6.486 24 11.979 24c6.627 0 11.999-5.373 11.999-12S18.605 0 11.979 0zM7.54 18.21l-1.473-.61c.262.543.714.999 1.314 1.25 1.297.539 2.793-.076 3.332-1.375.263-.63.264-1.319.005-1.949s-.75-1.121-1.377-1.383c-.624-.26-1.29-.249-1.878-.03l1.523.63c.956.4 1.409 1.5 1.009 2.455-.397.957-1.497 1.41-2.454 1.012zm11.415-9.303a3.015 3.015 0 0 0-3.015-3.015 3.015 3.015 0 1 0 3.015 3.015zm-5.273-.005c0-1.252 1.013-2.266 2.265-2.266 1.249 0 2.266 1.014 2.266 2.266 0 1.251-1.017 2.265-2.266 2.265-1.253 0-2.265-1.014-2.265-2.265z" />
     </svg>
   ),
+  xbox: (cls = "w-5 h-5") => (
+    <svg viewBox="0 0 24 24" fill="currentColor" className={cls} aria-hidden="true">
+      <path d="M4.102 21.033C6.211 22.881 8.977 24 12 24c3.026 0 5.789-1.119 7.902-2.967 1.877-1.912-4.316-8.709-7.902-11.417-3.582 2.708-9.779 9.505-7.898 11.417zm11.16-14.406c2.5 2.961 7.484 10.313 6.076 12.912C23.002 17.48 24 14.861 24 12.004c0-3.34-1.365-6.362-3.57-8.536 0 0-.027-.022-.082-.042-.063-.022-.152-.045-.281-.045-.592 0-1.985.444-4.805 3.246zM3.654 3.426c-.055.02-.082.041-.082.041C1.365 5.642 0 8.664 0 12.004c0 2.854.998 5.473 2.661 7.533-1.401-2.605 3.579-9.951 6.08-12.91-2.82-2.803-4.214-3.246-4.806-3.246-.129 0-.218.023-.281.045zM12 3.551S9.055 1.828 6.755 1.746c-.903-.033-1.454.295-1.521.339C7.379.766 9.604 0 12 0c2.398 0 4.624.766 6.769 2.085-.067-.044-.618-.372-1.521-.339-2.3.082-5.248 1.805-5.248 1.805z" />
+    </svg>
+  ),
+  gog: (cls = "w-5 h-5") => (
+    <svg viewBox="0 0 24 24" fill="currentColor" className={cls} aria-hidden="true">
+      <rect x="2" y="2" width="20" height="20" rx="5" fillOpacity="0.18" />
+      <text x="12" y="15.5" textAnchor="middle" fontSize="8.5" fontWeight="800" fontFamily="system-ui, sans-serif">GOG</text>
+    </svg>
+  ),
   sparkles: (cls = "w-4 h-4") => (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={cls} aria-hidden="true">
       <path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z" />
@@ -344,12 +355,17 @@ function buildRecommendationPrompt(library, preferences, previousRecs = [], hasS
 
   const selectedPlatforms = (preferences.platforms ?? [])
     .map((id) => PLATFORMS.find((p) => p.id === id)?.label ?? id);
-  const hasSteamContext = hasSteam || library.some((g) => g.source === "steam");
+  const hasPcContext = hasSteam || library.some((g) => g.source === "steam" || g.source === "gog");
+  const hasXboxContext = library.some((g) => g.source === "xbox");
   const platformRule = selectedPlatforms.length
     ? `Target platforms (ONLY recommend games available on at least one of these): ${selectedPlatforms.join(", ")}`
-    : hasSteamContext
-      ? "Target platforms (auto-filtered for PC player): ONLY recommend games available on PC via Steam or Epic Games. Do NOT recommend console-only exclusives."
-      : "Target platforms: Mix of PC and major console titles.";
+    : hasPcContext && hasXboxContext
+      ? "Target platforms (auto-filtered from library): ONLY recommend games available on PC (Steam / Epic / GOG) or Xbox."
+      : hasPcContext
+        ? "Target platforms (auto-filtered for PC player): ONLY recommend games available on PC via Steam, Epic Games, or GOG. Do NOT recommend console-only exclusives."
+        : hasXboxContext
+          ? "Target platforms (auto-filtered for Xbox player): ONLY recommend games available on Xbox."
+          : "Target platforms: Mix of PC and major console titles.";
 
   const dismissedBlock = dismissedTitles.length
     ? `\nDISMISSED RECOMMENDATIONS (player marked "Not interested" — NEVER recommend these again and avoid very similar games):\n${dismissedTitles.join(", ")}\n`
@@ -500,6 +516,8 @@ function AppContent({ auth }) {
   );
 
   const [steamProfile, setSteamProfile] = useState(() => saved?.steamProfile ?? null);
+  const [gogProfile, setGogProfile]     = useState(() => saved?.gogProfile ?? null);
+  const [xboxProfile, setXboxProfile]   = useState(() => saved?.xboxProfile ?? null);
 
   // recs from gemini, plus archived past picks
   const [aiRecs, setAiRecs]           = useState(() => saved?.aiRecs ?? []);
@@ -515,7 +533,7 @@ function AppContent({ auth }) {
 
   // persist to localStorage immediately; debounce authenticated DB writes until initial sync completes
   useEffect(() => {
-    saveState({ preferences, library, steamProfile, aiRecs, pastRecs, aiLastRun });
+    saveState({ preferences, library, steamProfile, gogProfile, xboxProfile, aiRecs, pastRecs, aiLastRun });
     if (!syncKey || dbSyncedFor !== syncKey) return;
     const timer = setTimeout(async () => {
       try {
@@ -527,12 +545,12 @@ function AppContent({ auth }) {
             "Content-Type": "application/json",
             Authorization: `Bearer ${token}`,
           },
-          body: JSON.stringify({ library, preferences, steamProfile }),
+          body: JSON.stringify({ library, preferences, steamProfile, gogProfile, xboxProfile }),
         });
       } catch { /* ignore */ }
     }, 800);
     return () => clearTimeout(timer);
-  }, [preferences, library, steamProfile, aiRecs, pastRecs, aiLastRun, dbSyncedFor, syncKey, auth]);
+  }, [preferences, library, steamProfile, gogProfile, xboxProfile, aiRecs, pastRecs, aiLastRun, dbSyncedFor, syncKey, auth]);
 
   // sync from DB whenever a Clerk user signs in
   useEffect(() => {
@@ -553,9 +571,9 @@ function AppContent({ auth }) {
         if (!r.ok || cancelled) return;
         const data = await r.json();
         if (cancelled) return;
-        if (data.steamProfile && !steamProfile) {
-          setSteamProfile(data.steamProfile);
-        }
+        if (data.steamProfile && !steamProfile) setSteamProfile(data.steamProfile);
+        if (data.gogProfile && !gogProfile)     setGogProfile(data.gogProfile);
+        if (data.xboxProfile && !xboxProfile)   setXboxProfile(data.xboxProfile);
 
         const { library: dbLibrary, preferences: dbPrefs } = data;
         if (Array.isArray(dbLibrary) && dbLibrary.length > 0) {
@@ -835,9 +853,31 @@ function AppContent({ auth }) {
     await enrichEntries(newEntries);
   }
 
+  async function addExternalGamesToLibrary(externalGames, source) {
+    const existingKeys = new Set(library.map((x) => canonicalTitle(x.title)));
+    const incoming = dedupeLibrary(
+      externalGames.map((g) => ({
+        id: uid(),
+        rawgId: null,
+        title: g.name,
+        background: g.background || null,
+        genres: [],
+        hours: Number(g.hours) || 0,
+        rating: 0,
+        source,
+        appid: null,
+        enriched: false,
+      }))
+    );
+    const newEntries = incoming.filter((g) => !existingKeys.has(canonicalTitle(g.title)));
+    if (!newEntries.length) return;
+    setLibrary((prev) => dedupeLibrary([...newEntries, ...prev]));
+    await enrichEntries(newEntries);
+  }
+
   async function enrichUnclassified() {
     const needsMatch = library.filter(
-      (g) => g.source === "steam" && (!g.genres || g.genres.length === 0)
+      (g) => (g.source === "steam" || g.source === "gog" || g.source === "xbox") && (!g.genres || g.genres.length === 0)
     );
     await enrichEntries(needsMatch);
   }
@@ -859,6 +899,8 @@ function AppContent({ auth }) {
 
   const totalHours      = useMemo(() => library.reduce((s, g) => s + (g.hours || 0), 0), [library]);
   const steamGamesCount = useMemo(() => library.filter((g) => g.source === "steam").length, [library]);
+  const gogGamesCount   = useMemo(() => library.filter((g) => g.source === "gog").length, [library]);
+  const xboxGamesCount  = useMemo(() => library.filter((g) => g.source === "xbox").length, [library]);
   const ratedCount      = useMemo(() => library.filter((g) => g.rating > 0).length, [library]);
   const libraryIds      = useMemo(() => new Set(library.map((x) => x.rawgId).filter(Boolean)), [library]);
 
@@ -963,8 +1005,14 @@ function AppContent({ auth }) {
               onAdd={addToLibrary} onRate={rateGame}
               onRemove={removeGame} onHours={updateHours}
               steamProfile={steamProfile} setSteamProfile={setSteamProfile}
+              gogProfile={gogProfile} setGogProfile={setGogProfile}
+              xboxProfile={xboxProfile} setXboxProfile={setXboxProfile}
               onImportSteam={addSteamGamesToLibrary}
+              onImportGog={(games) => addExternalGamesToLibrary(games, "gog")}
+              onImportXbox={(games) => addExternalGamesToLibrary(games, "xbox")}
               steamGamesCount={steamGamesCount}
+              gogGamesCount={gogGamesCount}
+              xboxGamesCount={xboxGamesCount}
               onEnrichUnclassified={enrichUnclassified}
               onRefreshCovers={refreshSteamCovers}
             />
@@ -1477,8 +1525,14 @@ function PreferencesTab({ preferences, setPreferences, rawgGenres, genresLoaded 
   );
 }
 
-// library tab — search, sort, steam import
-function LibraryTab({ library, totalHours, ratedCount, libraryIds, onAdd, onRate, onRemove, onHours, steamProfile, setSteamProfile, onImportSteam, steamGamesCount, onEnrichUnclassified, onRefreshCovers }) {
+// library tab — search, sort, platform imports
+function LibraryTab({
+  library, totalHours, ratedCount, libraryIds, onAdd, onRate, onRemove, onHours,
+  steamProfile, setSteamProfile, gogProfile, setGogProfile, xboxProfile, setXboxProfile,
+  onImportSteam, onImportGog, onImportXbox,
+  steamGamesCount, gogGamesCount, xboxGamesCount,
+  onEnrichUnclassified, onRefreshCovers,
+}) {
   const [query, setQuery]             = useState("");
   const [searchResults, setSearchResults] = useState([]);
   const [searching, setSearching]     = useState(false);
@@ -1517,9 +1571,16 @@ function LibraryTab({ library, totalHours, ratedCount, libraryIds, onAdd, onRate
 
   return (
     <div className="space-y-5">
-      <SteamConnectCard
-        profile={steamProfile} setProfile={setSteamProfile}
-        onImport={onImportSteam} importedCount={steamGamesCount}
+      <PlatformConnectionsCard
+        steamProfile={steamProfile} setSteamProfile={setSteamProfile}
+        gogProfile={gogProfile} setGogProfile={setGogProfile}
+        xboxProfile={xboxProfile} setXboxProfile={setXboxProfile}
+        onImportSteam={onImportSteam}
+        onImportGog={onImportGog}
+        onImportXbox={onImportXbox}
+        steamCount={steamGamesCount}
+        gogCount={gogGamesCount}
+        xboxCount={xboxGamesCount}
       />
 
       {/* nudge to start rating games */}
@@ -1609,6 +1670,246 @@ function LibraryTab({ library, totalHours, ratedCount, libraryIds, onAdd, onRate
           </div>
         )}
       </section>
+    </div>
+  );
+}
+
+// connected platforms card (Steam, GOG, Xbox)
+function PlatformConnectionsCard({
+  steamProfile, setSteamProfile,
+  gogProfile, setGogProfile,
+  xboxProfile, setXboxProfile,
+  onImportSteam, onImportGog, onImportXbox,
+  steamCount, gogCount, xboxCount,
+}) {
+  const [active, setActive] = useState("steam");
+
+  const tabs = [
+    { id: "steam", label: "Steam", connected: Boolean(steamProfile), icon: Icons.steam("w-4 h-4"), accent: "text-blue-400" },
+    { id: "gog",   label: "GOG",   connected: Boolean(gogProfile),   icon: Icons.gog("w-4 h-4"),   accent: "text-purple-400" },
+    { id: "xbox",  label: "Xbox",  connected: Boolean(xboxProfile),  icon: Icons.xbox("w-4 h-4"),  accent: "text-green-400" },
+  ];
+
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center gap-2 flex-wrap">
+        {tabs.map((t) => {
+          const isSelected = active === t.id;
+          return (
+            <button
+              key={t.id}
+              onClick={() => setActive(t.id)}
+              className={["px-3.5 py-2 rounded-xl border text-xs font-semibold transition flex items-center gap-2",
+                isSelected
+                  ? "bg-white/10 border-white/20 text-white"
+                  : "bg-black/25 border-white/10 text-white/50 hover:text-white hover:bg-white/5"].join(" ")}
+            >
+              <span className={t.accent}>{t.icon}</span>
+              <span>{t.label}</span>
+              {t.connected && <span className="h-1.5 w-1.5 rounded-full bg-green-400" title="Connected" />}
+            </button>
+          );
+        })}
+      </div>
+
+      {active === "steam" && (
+        <SteamConnectCard
+          profile={steamProfile} setProfile={setSteamProfile}
+          onImport={onImportSteam} importedCount={steamCount}
+        />
+      )}
+      {active === "gog" && (
+        <GogConnectCard
+          profile={gogProfile} setProfile={setGogProfile}
+          onImport={onImportGog} importedCount={gogCount}
+        />
+      )}
+      {active === "xbox" && (
+        <XboxConnectCard
+          profile={xboxProfile} setProfile={setXboxProfile}
+          onImport={onImportXbox} importedCount={xboxCount}
+        />
+      )}
+    </div>
+  );
+}
+
+// gog connect + import card
+function GogConnectCard({ profile, setProfile, onImport, importedCount }) {
+  const [username, setUsername] = useState("");
+  const [error, setError]       = useState("");
+  const [loading, setLoading]   = useState(false);
+  const importDone = importedCount > 0;
+
+  async function fetchGog(user) {
+    const r = await fetch(`/api/gog?username=${encodeURIComponent(user)}`);
+    const json = await r.json();
+    if (!r.ok) throw new Error(json.error || `GOG ${r.status}`);
+    return json;
+  }
+
+  async function handleConnect() {
+    const clean = username.trim().replace(/^https?:\/\/(www\.)?gog\.com\/u\//i, "").replace(/\/.*$/, "");
+    if (!clean) { setError("Enter your public GOG username."); return; }
+    setLoading(true); setError("");
+    try {
+      const data = await fetchGog(clean);
+      setProfile(data.profile);
+      if (data.games?.length) await onImport(data.games);
+    } catch (e) {
+      setError(e.message || "Could not load GOG profile.");
+    } finally { setLoading(false); }
+  }
+
+  async function handleResync() {
+    if (!profile?.username) return;
+    setLoading(true); setError("");
+    try {
+      const data = await fetchGog(profile.username);
+      await onImport(data.games ?? []);
+    } catch (e) {
+      setError(e.message || "GOG sync failed.");
+    } finally { setLoading(false); }
+  }
+
+  if (!profile) return (
+    <div className="rounded-2xl bg-linear-to-br from-purple-900/30 to-purple-950/30 border border-purple-500/20 p-5">
+      <div className="flex items-center gap-3 mb-3">
+        <div className="h-10 w-10 rounded-xl bg-purple-500/15 border border-purple-400/30 grid place-items-center text-purple-300 shrink-0">
+          {Icons.gog("w-6 h-6")}
+        </div>
+        <div>
+          <div className="font-semibold text-sm">Connect GOG Account</div>
+          <div className="text-xs text-white/50">Enter your GOG username or profile URL</div>
+        </div>
+      </div>
+      <div className="flex gap-2">
+        <input value={username} onChange={(e) => setUsername(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && handleConnect()}
+          placeholder="gog.com/u/username  or  username"
+          className="flex-1 rounded-xl bg-black/40 border border-white/10 px-3 py-2 text-sm outline-none placeholder:text-white/20"
+        />
+        <button onClick={handleConnect} disabled={loading}
+          className="rounded-xl bg-purple-600 hover:bg-purple-500 disabled:opacity-50 px-4 py-2 text-sm font-semibold transition"
+        >{loading ? "…" : "Connect"}</button>
+      </div>
+      {error && <p className="mt-2 text-xs text-red-400">{error}</p>}
+      <p className="mt-2 text-xs text-white/30">Set your GOG profile &amp; games visibility to <strong className="text-white/50">Public</strong> in GOG Privacy Settings.</p>
+    </div>
+  );
+
+  return (
+    <div className="rounded-2xl bg-linear-to-br from-purple-900/30 to-purple-950/30 border border-purple-500/20 p-5">
+      <div className="flex items-center justify-between gap-3 flex-wrap">
+        <div className="flex items-center gap-3">
+          <div className="h-10 w-10 rounded-full bg-purple-500/20 border border-purple-400/40 grid place-items-center text-purple-300">
+            {Icons.gog("w-5 h-5")}
+          </div>
+          <div>
+            <div className="font-semibold text-sm flex items-center gap-2"><span className="text-purple-400">✓</span> {profile.username}</div>
+            <div className="text-xs text-white/50">{importDone ? `${importedCount} GOG games in library` : "Connected"}</div>
+          </div>
+        </div>
+        <div className="flex items-center gap-2">
+          <button onClick={handleResync} disabled={loading}
+            className="rounded-xl px-4 py-2 text-xs font-semibold transition disabled:opacity-50 bg-white/5 hover:bg-white/10 border border-white/10 flex items-center gap-1.5"
+          >{loading ? "Syncing…" : <>{Icons.refresh("w-3.5 h-3.5")} Re-sync</>}</button>
+          <button onClick={() => { setProfile(null); setUsername(""); setError(""); }} className="text-xs text-white/30 hover:text-red-400 transition">Disconnect</button>
+        </div>
+      </div>
+      {error && <p className="mt-2 text-xs text-red-400">{error}</p>}
+    </div>
+  );
+}
+
+// xbox connect + import card
+function XboxConnectCard({ profile, setProfile, onImport, importedCount }) {
+  const [gamertag, setGamertag]           = useState("");
+  const [error, setError]                 = useState("");
+  const [loading, setLoading]             = useState(false);
+  const [importLoading, setImportLoading] = useState(false);
+  const importDone = importedCount > 0;
+
+  async function xboxApi(params) {
+    const url = new URL("/api/xbox", window.location.origin);
+    Object.entries(params).forEach(([k, v]) => url.searchParams.set(k, v));
+    const r = await fetch(url.toString());
+    const json = await r.json();
+    if (!r.ok) throw new Error(json.error || `Xbox ${r.status}`);
+    return json;
+  }
+
+  async function handleConnect() {
+    const gt = gamertag.trim();
+    if (!gt) { setError("Enter your Xbox Gamertag."); return; }
+    setLoading(true); setError("");
+    try {
+      const prof = await xboxApi({ action: "profile", gamertag: gt });
+      setProfile(prof);
+    } catch (e) {
+      setError(e.message || "Could not find Xbox Gamertag.");
+    } finally { setLoading(false); }
+  }
+
+  async function handleImport() {
+    if (!profile?.xuid) return;
+    setImportLoading(true); setError("");
+    try {
+      const data = await xboxApi({ action: "games", xuid: profile.xuid });
+      await onImport(data.games ?? []);
+    } catch (e) {
+      setError(e.message || "Xbox import failed.");
+    } finally { setImportLoading(false); }
+  }
+
+  if (!profile) return (
+    <div className="rounded-2xl bg-linear-to-br from-emerald-900/30 to-emerald-950/30 border border-emerald-500/20 p-5">
+      <div className="flex items-center gap-3 mb-3">
+        <div className="h-10 w-10 rounded-xl bg-emerald-500/15 border border-emerald-400/30 grid place-items-center text-emerald-300 shrink-0">
+          {Icons.xbox("w-6 h-6")}
+        </div>
+        <div>
+          <div className="font-semibold text-sm">Connect Xbox Account</div>
+          <div className="text-xs text-white/50">Enter your Xbox Gamertag to import played games</div>
+        </div>
+      </div>
+      <div className="flex gap-2">
+        <input value={gamertag} onChange={(e) => setGamertag(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && handleConnect()}
+          placeholder="Gamertag"
+          className="flex-1 rounded-xl bg-black/40 border border-white/10 px-3 py-2 text-sm outline-none placeholder:text-white/20"
+        />
+        <button onClick={handleConnect} disabled={loading}
+          className="rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 px-4 py-2 text-sm font-semibold transition"
+        >{loading ? "…" : "Connect"}</button>
+      </div>
+      {error && <p className="mt-2 text-xs text-red-400">{error}</p>}
+      <p className="mt-2 text-xs text-white/30">Ensure your Xbox privacy setting for <strong className="text-white/50">Game &amp; app history</strong> is set to Everyone.</p>
+    </div>
+  );
+
+  return (
+    <div className="rounded-2xl bg-linear-to-br from-emerald-900/30 to-emerald-950/30 border border-emerald-500/20 p-5">
+      <div className="flex items-center justify-between gap-3 flex-wrap">
+        <div className="flex items-center gap-3">
+          {profile.avatar
+            ? <img src={profile.avatar} alt={profile.gamertag} className="h-10 w-10 rounded-full border border-emerald-400/40" />
+            : <div className="h-10 w-10 rounded-full bg-emerald-500/20 border border-emerald-400/40 grid place-items-center text-emerald-300">{Icons.xbox("w-5 h-5")}</div>
+          }
+          <div>
+            <div className="font-semibold text-sm flex items-center gap-2"><span className="text-emerald-400">✓</span> {profile.gamertag}</div>
+            <div className="text-xs text-white/50">{importDone ? `${importedCount} Xbox games in library` : "Ready to import your library"}</div>
+          </div>
+        </div>
+        <div className="flex items-center gap-2">
+          <button onClick={handleImport} disabled={importLoading}
+            className={["rounded-xl px-4 py-2 text-sm font-semibold transition disabled:opacity-50 flex items-center gap-1.5",
+              importDone ? "bg-white/5 hover:bg-white/10 border border-white/10 text-xs" : "bg-emerald-600 hover:bg-emerald-500 text-white"].join(" ")}
+          >{importLoading ? "Importing…" : importDone ? <>{Icons.refresh("w-3.5 h-3.5")} Re-sync</> : "Import Library"}</button>
+          <button onClick={() => { setProfile(null); setGamertag(""); setError(""); }} className="text-xs text-white/30 hover:text-red-400 transition">Disconnect</button>
+        </div>
+      </div>
+      {error && <p className="mt-2 text-xs text-red-400">{error}</p>}
     </div>
   );
 }
@@ -1757,6 +2058,12 @@ function LibraryItem({ game, onRate, onRemove, onHours }) {
             >{game.title}</a>
             {game.source === "steam" && (
               <span className="text-[10px] px-1.5 py-0.5 rounded bg-blue-600/30 border border-blue-500/30 text-blue-300 shrink-0">Steam</span>
+            )}
+            {game.source === "gog" && (
+              <span className="text-[10px] px-1.5 py-0.5 rounded bg-purple-600/30 border border-purple-500/30 text-purple-300 shrink-0">GOG</span>
+            )}
+            {game.source === "xbox" && (
+              <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-600/30 border border-emerald-500/30 text-emerald-300 shrink-0">Xbox</span>
             )}
             {game.isNonGame && (
               <span className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-600/40 border border-zinc-500/30 text-zinc-400 shrink-0">Tool/DLC</span>

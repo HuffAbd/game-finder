@@ -14,15 +14,6 @@ async function getDb() {
   }
   if (!initPromise) {
     initPromise = db.executeMultiple(`
-      CREATE TABLE IF NOT EXISTS users (
-        id          INTEGER PRIMARY KEY,
-        steam_id    TEXT UNIQUE,
-        name        TEXT,
-        avatar      TEXT,
-        profile_url TEXT,
-        created_at  DATETIME DEFAULT CURRENT_TIMESTAMP
-      );
-
       CREATE TABLE IF NOT EXISTS library (
         id            TEXT PRIMARY KEY,
         user_steam_id TEXT,
@@ -51,9 +42,10 @@ async function getDb() {
       );
 
       CREATE TABLE IF NOT EXISTS account_profiles (
-        user_id       TEXT PRIMARY KEY,
-        steam_profile TEXT,
-        updated_at    DATETIME DEFAULT CURRENT_TIMESTAMP
+        user_id         TEXT PRIMARY KEY,
+        steam_profile   TEXT,
+        linked_profiles TEXT,
+        updated_at      DATETIME DEFAULT CURRENT_TIMESTAMP
       );
 
       CREATE INDEX IF NOT EXISTS idx_library_user ON library(user_steam_id);
@@ -65,6 +57,9 @@ async function getDb() {
           await db.execute(`ALTER TABLE preferences ADD COLUMN ${col} TEXT`);
         } catch { /* column already exists */ }
       }
+      try {
+        await db.execute('ALTER TABLE account_profiles ADD COLUMN linked_profiles TEXT');
+      } catch { /* column already exists */ }
     }).catch((err) => {
       initPromise = null;
       throw err;
@@ -80,26 +75,6 @@ function safeJsonParse(value, fallback) {
   } catch {
     return fallback;
   }
-}
-
-export async function saveUser(profile) {
-  const client = await getDb();
-  await client.execute({
-    sql: `
-      INSERT INTO users (steam_id, name, avatar, profile_url)
-      VALUES (:steam_id, :name, :avatar, :profile_url)
-      ON CONFLICT(steam_id) DO UPDATE SET
-        name        = excluded.name,
-        avatar      = excluded.avatar,
-        profile_url = excluded.profile_url
-    `,
-    args: {
-      steam_id:    profile.steamid,
-      name:        profile.name,
-      avatar:      profile.avatar,
-      profile_url: profile.profileUrl ?? profile.profile_url ?? null,
-    },
-  });
 }
 
 function canonicalTitle(title) {
@@ -238,38 +213,44 @@ function normalizeBackground(url, appid) {
   return appid ? `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${appid}/header.jpg` : null;
 }
 
-export async function saveAccountProfile(userId, steamProfile) {
+export async function saveAccountProfile(userId, steamProfile, linkedProfiles = {}) {
   const client = await getDb();
   await client.execute({
     sql: `
-      INSERT INTO account_profiles (user_id, steam_profile, updated_at)
-      VALUES (?, ?, CURRENT_TIMESTAMP)
+      INSERT INTO account_profiles (user_id, steam_profile, linked_profiles, updated_at)
+      VALUES (?, ?, ?, CURRENT_TIMESTAMP)
       ON CONFLICT(user_id) DO UPDATE SET
-        steam_profile = excluded.steam_profile,
-        updated_at    = CURRENT_TIMESTAMP
+        steam_profile   = excluded.steam_profile,
+        linked_profiles = excluded.linked_profiles,
+        updated_at      = CURRENT_TIMESTAMP
     `,
-    args: [userId, steamProfile ? JSON.stringify(steamProfile) : null],
+    args: [
+      userId,
+      steamProfile ? JSON.stringify(steamProfile) : null,
+      JSON.stringify(linkedProfiles ?? {}),
+    ],
   });
 }
 
 export async function getAccountProfile(userId) {
   const client = await getDb();
   const res = await client.execute({
-    sql: 'SELECT steam_profile FROM account_profiles WHERE user_id = ?',
+    sql: 'SELECT steam_profile, linked_profiles FROM account_profiles WHERE user_id = ?',
     args: [userId],
   });
-  return safeJsonParse(res.rows[0]?.steam_profile, null);
+  const row = res.rows[0];
+  return {
+    steamProfile: safeJsonParse(row?.steam_profile, null),
+    linkedProfiles: safeJsonParse(row?.linked_profiles, {}),
+  };
 }
 
 export async function getFullState(steamId) {
   const client = await getDb();
-  const [userRes, libraryRes, prefRes] = await Promise.all([
-    client.execute({ sql: 'SELECT * FROM users WHERE steam_id = ?',                            args: [steamId] }),
+  const [libraryRes, prefRes] = await Promise.all([
     client.execute({ sql: 'SELECT * FROM library WHERE user_steam_id = ? ORDER BY created_at', args: [steamId] }),
     client.execute({ sql: 'SELECT * FROM preferences WHERE user_steam_id = ?',                 args: [steamId] }),
   ]);
-
-  const user = userRes.rows[0] ?? null;
 
   // Deduplicate by canonical title (merges legacy duplicates & edition variants)
   const libraryByTitle = new Map();
@@ -304,5 +285,5 @@ export async function getFullState(steamId) {
       }
     : { genreSlugs: [], playStyles: [], platforms: [], dismissed: [], subgenres: [], vibes: [] };
 
-  return { user, library, preferences };
+  return { library, preferences };
 }

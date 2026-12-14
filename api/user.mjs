@@ -25,7 +25,7 @@ export default async function handler(req, res) {
 
   try {
     if (req.method === "GET") {
-      const [state, steamProfile] = await Promise.all([
+      const [state, account] = await Promise.all([
         getFullState(userId),
         getAccountProfile(userId),
       ]);
@@ -39,7 +39,9 @@ export default async function handler(req, res) {
           return res.status(200).json({
             library: legacy.library,
             preferences: legacy.preferences,
-            steamProfile: steamProfile ?? null,
+            steamProfile: account.steamProfile ?? null,
+            gogProfile: account.linkedProfiles?.gog ?? null,
+            xboxProfile: account.linkedProfiles?.xbox ?? null,
             migratedFromSteam: true,
           });
         }
@@ -48,18 +50,25 @@ export default async function handler(req, res) {
       return res.status(200).json({
         library: state.library,
         preferences: state.preferences,
-        steamProfile,
+        steamProfile: account.steamProfile ?? null,
+        gogProfile: account.linkedProfiles?.gog ?? null,
+        xboxProfile: account.linkedProfiles?.xbox ?? null,
       });
     }
 
     if (req.method === "POST") {
-      const { library, preferences, steamProfile } = req.body ?? {};
+      const { library, preferences, steamProfile, gogProfile, xboxProfile } = req.body ?? {};
       if (Array.isArray(library) && library.length > MAX_LIBRARY_ITEMS) {
         return res.status(413).json({ error: "Library exceeds maximum allowed size" });
       }
       if (Array.isArray(library)) await saveLibrary(userId, library);
       if (preferences && typeof preferences === "object") await savePreferences(userId, preferences);
-      if (steamProfile !== undefined) await saveAccountProfile(userId, steamProfile);
+      if (steamProfile !== undefined || gogProfile !== undefined || xboxProfile !== undefined) {
+        await saveAccountProfile(userId, steamProfile ?? null, {
+          gog: gogProfile ?? null,
+          xbox: xboxProfile ?? null,
+        });
+      }
       return res.status(200).json({ success: true });
     }
 

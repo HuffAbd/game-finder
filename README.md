@@ -85,6 +85,7 @@ Create a `.env.local` file in the project root (gitignored by default):
 | `GEMINI_API_KEY` | Yes | Google Gemini API key (server-side only) |
 | `RAWG_API_KEY` | Yes | RAWG API key for game search & metadata fallback |
 | `STEAM_API` | Yes | Steam Web API key for profile & owned games |
+| `XBL_API_KEY` | Optional | [OpenXBL](https://xbl.io/) API key (free tier) for Xbox Gamertag library sync |
 | `TURSO_URL` | Yes | Turso database URL (`libsql://...`) |
 | `TURSO_TOKEN` | Yes | Turso database auth token |
 | `VITE_CLERK_PUBLISHABLE_KEY` | Optional | Clerk publishable key (`pk_...`) for user accounts & cloud sync |
