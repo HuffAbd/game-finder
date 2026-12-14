@@ -2,48 +2,72 @@
 
 import { createClient } from '@libsql/client';
 
-const db = createClient({
-  url:       process.env.TURSO_URL,
-  authToken: process.env.TURSO_TOKEN,
-});
+let db = null;
+let initPromise = null;
 
-// Create tables if they don't already exist
-await db.executeMultiple(`
-  CREATE TABLE IF NOT EXISTS users (
-    id          INTEGER PRIMARY KEY,
-    steam_id    TEXT UNIQUE,
-    name        TEXT,
-    avatar      TEXT,
-    profile_url TEXT,
-    created_at  DATETIME DEFAULT CURRENT_TIMESTAMP
-  );
+async function getDb() {
+  if (!db) {
+    db = createClient({
+      url:       process.env.TURSO_URL,
+      authToken: process.env.TURSO_TOKEN,
+    });
+  }
+  if (!initPromise) {
+    initPromise = db.executeMultiple(`
+      CREATE TABLE IF NOT EXISTS users (
+        id          INTEGER PRIMARY KEY,
+        steam_id    TEXT UNIQUE,
+        name        TEXT,
+        avatar      TEXT,
+        profile_url TEXT,
+        created_at  DATETIME DEFAULT CURRENT_TIMESTAMP
+      );
 
-  CREATE TABLE IF NOT EXISTS library (
-    id            TEXT PRIMARY KEY,
-    user_steam_id TEXT,
-    rawg_id       TEXT,
-    title         TEXT NOT NULL,
-    background    TEXT,
-    genres        TEXT,
-    hours         INTEGER DEFAULT 0,
-    rating        INTEGER DEFAULT 0,
-    source        TEXT,
-    appid         INTEGER,
-    is_non_game   INTEGER DEFAULT 0,
-    created_at    DATETIME DEFAULT CURRENT_TIMESTAMP
-  );
+      CREATE TABLE IF NOT EXISTS library (
+        id            TEXT PRIMARY KEY,
+        user_steam_id TEXT,
+        rawg_id       TEXT,
+        title         TEXT NOT NULL,
+        background    TEXT,
+        genres        TEXT,
+        hours         INTEGER DEFAULT 0,
+        rating        INTEGER DEFAULT 0,
+        source        TEXT,
+        appid         INTEGER,
+        is_non_game   INTEGER DEFAULT 0,
+        created_at    DATETIME DEFAULT CURRENT_TIMESTAMP
+      );
 
-  CREATE TABLE IF NOT EXISTS preferences (
-    id            INTEGER PRIMARY KEY,
-    user_steam_id TEXT,
-    genre_slugs   TEXT,
-    play_styles   TEXT,
-    updated_at    DATETIME DEFAULT CURRENT_TIMESTAMP
-  );
-`);
+      CREATE TABLE IF NOT EXISTS preferences (
+        id            INTEGER PRIMARY KEY,
+        user_steam_id TEXT,
+        genre_slugs   TEXT,
+        play_styles   TEXT,
+        updated_at    DATETIME DEFAULT CURRENT_TIMESTAMP
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_library_user ON library(user_steam_id);
+      CREATE INDEX IF NOT EXISTS idx_preferences_user ON preferences(user_steam_id);
+    `).catch((err) => {
+      initPromise = null;
+      throw err;
+    });
+  }
+  await initPromise;
+  return db;
+}
+
+function safeJsonParse(value, fallback) {
+  try {
+    return value ? JSON.parse(value) : fallback;
+  } catch {
+    return fallback;
+  }
+}
 
 export async function saveUser(profile) {
-  await db.execute({
+  const client = await getDb();
+  await client.execute({
     sql: `
       INSERT INTO users (steam_id, name, avatar, profile_url)
       VALUES (:steam_id, :name, :avatar, :profile_url)
@@ -62,6 +86,7 @@ export async function saveUser(profile) {
 }
 
 export async function saveLibrary(steamId, libraryArray) {
+  const client = await getDb();
   // Deduplicate by lowercase title so the DB never stores duplicate games for a user
   const byTitle = new Map();
   for (const g of libraryArray) {
@@ -115,17 +140,18 @@ export async function saveLibrary(steamId, libraryArray) {
     }),
   ];
 
-  await db.batch(statements, 'write');
+  await client.batch(statements, 'write');
 }
 
 export async function savePreferences(steamId, preferences) {
-  const result = await db.execute({
+  const client = await getDb();
+  const result = await client.execute({
     sql:  'SELECT id FROM preferences WHERE user_steam_id = ?',
     args: [steamId],
   });
 
   if (result.rows.length > 0) {
-    await db.execute({
+    await client.execute({
       sql: `
         UPDATE preferences
         SET genre_slugs = ?, play_styles = ?, updated_at = CURRENT_TIMESTAMP
@@ -138,7 +164,7 @@ export async function savePreferences(steamId, preferences) {
       ],
     });
   } else {
-    await db.execute({
+    await client.execute({
       sql:  'INSERT INTO preferences (user_steam_id, genre_slugs, play_styles) VALUES (?, ?, ?)',
       args: [
         steamId,
@@ -150,10 +176,11 @@ export async function savePreferences(steamId, preferences) {
 }
 
 export async function getFullState(steamId) {
+  const client = await getDb();
   const [userRes, libraryRes, prefRes] = await Promise.all([
-    db.execute({ sql: 'SELECT * FROM users WHERE steam_id = ?',                              args: [steamId] }),
-    db.execute({ sql: 'SELECT * FROM library WHERE user_steam_id = ? ORDER BY created_at',   args: [steamId] }),
-    db.execute({ sql: 'SELECT * FROM preferences WHERE user_steam_id = ?',                   args: [steamId] }),
+    client.execute({ sql: 'SELECT * FROM users WHERE steam_id = ?',                            args: [steamId] }),
+    client.execute({ sql: 'SELECT * FROM library WHERE user_steam_id = ? ORDER BY created_at', args: [steamId] }),
+    client.execute({ sql: 'SELECT * FROM preferences WHERE user_steam_id = ?',                 args: [steamId] }),
   ]);
 
   const user = userRes.rows[0] ?? null;
@@ -166,7 +193,7 @@ export async function getFullState(steamId) {
       rawgId:     g.rawg_id,
       title:      g.title,
       background: g.background,
-      genres:     JSON.parse(g.genres ?? '[]'),
+      genres:     safeJsonParse(g.genres, []),
       hours:      g.hours,
       rating:     g.rating,
       source:     g.source,
@@ -184,8 +211,8 @@ export async function getFullState(steamId) {
   const prefRow = prefRes.rows[0];
   const preferences = prefRow
     ? {
-        genreSlugs: JSON.parse(prefRow.genre_slugs ?? '[]'),
-        playStyles:  JSON.parse(prefRow.play_styles  ?? '[]'),
+        genreSlugs: safeJsonParse(prefRow.genre_slugs, []),
+        playStyles: safeJsonParse(prefRow.play_styles, []),
       }
     : { genreSlugs: [], playStyles: [] };
 

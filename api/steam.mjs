@@ -1,17 +1,50 @@
 // api/steam.mjs — Vercel Serverless Function
 
 import { saveUser, saveLibrary, savePreferences, getFullState } from './db.mjs';
+import { applySecurity } from './_security.mjs';
 
 const STEAM_API   = "https://api.steampowered.com";
 const STEAM_STORE = "https://store.steampowered.com/api";
 const STEAM_KEY   = process.env.STEAM_API; // Steam Web API key from environment variables
 
+const STEAM_ID_RE = /^\d{17}$/;
+const APP_ID_RE   = /^\d{1,10}$/;
+const VANITY_RE   = /^[a-zA-Z0-9_-]{1,64}$/;
+const MAX_LIBRARY_ITEMS = 2000;
+
+const steamHeaderUrl = (appid) =>
+  `https://cdn.akamai.steamstatic.com/steam/apps/${appid}/header.jpg`;
+
+const toSlugList = (items = []) =>
+  items.map((item) => item.description.toLowerCase().replace(/\s+/g, "-"));
+
+function parseSteamApp(appid, app, includeExtended = false) {
+  if (!app?.success || !app?.data) return { found: false };
+  const d = app.data;
+  const base = {
+    found: true,
+    name: d.name,
+    type: d.type, // "game" | "tool" | "dlc" | "demo" etc
+    genres: toSlugList(d.genres),
+    categories: toSlugList(d.categories),
+    background: steamHeaderUrl(appid),
+  };
+  if (!includeExtended) return base;
+  return {
+    ...base,
+    appid: d.steam_appid,
+    description: d.short_description ?? "",
+    releaseDate: d.release_date?.date ?? "",
+    developers: d.developers ?? [],
+    isFree: d.is_free ?? false,
+  };
+}
+
 
 export default async function handler(req, res) {
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type");
-  if (req.method === "OPTIONS") return res.status(200).end();
+  if (!applySecurity(req, res, { methods: "GET, POST, OPTIONS", rateLimit: 60, windowMs: 60_000 })) {
+    return;
+  }
 
   const { action, steamid, vanity, appid } = req.query;
 
@@ -19,7 +52,10 @@ export default async function handler(req, res) {
 
     // ── Resolve vanity URL → steamid ─────────────────────────────────────────
     if (action === "resolve") {
-      if (!vanity) return res.status(400).json({ error: "Missing vanity param" });
+      if (!STEAM_KEY) return res.status(500).json({ error: "STEAM_API is not configured" });
+      if (!vanity || !VANITY_RE.test(String(vanity))) {
+        return res.status(400).json({ error: "Invalid or missing vanity param" });
+      }
       const data = await fetchJSON(
         `${STEAM_API}/ISteamUser/ResolveVanityURL/v1/?key=${STEAM_KEY}&vanityurl=${encodeURIComponent(vanity)}`
       );
@@ -30,7 +66,10 @@ export default async function handler(req, res) {
 
     // ── Get owned games ───────────────────────────────────────────────────────
     if (action === "games") {
-      if (!steamid) return res.status(400).json({ error: "Missing steamid param" });
+      if (!STEAM_KEY) return res.status(500).json({ error: "STEAM_API is not configured" });
+      if (!steamid || !STEAM_ID_RE.test(String(steamid))) {
+        return res.status(400).json({ error: "Invalid or missing steamid param" });
+      }
       const data = await fetchJSON(
         `${STEAM_API}/IPlayerService/GetOwnedGames/v1/?key=${STEAM_KEY}&steamid=${steamid}` +
         `&include_appinfo=true&include_played_free_games=true&format=json`
@@ -43,7 +82,7 @@ export default async function handler(req, res) {
           appid: g.appid,
           name: g.name,
           playtime_forever: g.playtime_forever ?? 0,
-          img_icon_url: `https://media.steampowered.com/steamapp/${g.appid}/header.jpg`,
+          img_icon_url: steamHeaderUrl(g.appid),
         }))
         .sort((a, b) => b.playtime_forever - a.playtime_forever);
 
@@ -51,93 +90,54 @@ export default async function handler(req, res) {
     }
 
     // ── Get app details (genres, tags, type) from Steam Store ────────────────
-    // This is the key new action — gets accurate metadata for ANY Steam appID
-    // including tools, mods, early access, and games RAWG doesn't know about
     if (action === "appdetails") {
-      if (!appid) return res.status(400).json({ error: "Missing appid param" });
+      if (!appid || !APP_ID_RE.test(String(appid))) {
+        return res.status(400).json({ error: "Invalid or missing appid param" });
+      }
 
       const data = await fetchJSON(
         `${STEAM_STORE}/appdetails?appids=${appid}&filters=basic,genres,categories`
       );
-
-      const app = data?.[appid];
-      if (!app?.success || !app?.data) {
-        return res.status(200).json({ found: false });
-      }
-
-      const d = app.data; 
-
-      // Map Steam genres to slug-like strings
-      const genres = (d.genres ?? []).map((g) =>
-        g.description.toLowerCase().replace(/\s+/g, "-")
-      );
-
-      // Steam categories (multiplayer, co-op, etc)
-      const categories = (d.categories ?? []).map((c) =>
-        c.description.toLowerCase().replace(/\s+/g, "-")
-      );
-
-      return res.status(200).json({
-        found: true,
-        appid: d.steam_appid,
-        name: d.name,
-        type: d.type,             // "game" | "tool" | "dlc" | "demo" etc
-        genres,
-        categories,
-        background: `https://media.steampowered.com/steamapp/${appid}/header.jpg`,
-        description: d.short_description ?? "",
-        releaseDate: d.release_date?.date ?? "",
-        developers: d.developers ?? [],
-        isFree: d.is_free ?? false,
-      });
+      res.setHeader("Cache-Control", "public, s-maxage=86400, stale-while-revalidate=604800");
+      return res.status(200).json(parseSteamApp(appid, data?.[appid], true));
     }
 
     // ── Batch app details for multiple appids ─────────────────────────────────
-    // Accepts comma-separated appids, returns metadata for each
     if (action === "batchdetails") {
       const { appids } = req.query;
       if (!appids) return res.status(400).json({ error: "Missing appids param" });
 
-      const idList = appids.split(",").slice(0, 20); // cap at 20 per request
+      const idList = String(appids)
+        .split(",")
+        .map((id) => id.trim())
+        .filter((id) => APP_ID_RE.test(id))
+        .slice(0, 20);
+      if (!idList.length) return res.status(400).json({ error: "No valid appids provided" });
       const results = {};
 
-      // Steam Store API only supports one appid at a time, so we fetch in parallel
       await Promise.all(
         idList.map(async (id) => {
           try {
             const data = await fetchJSON(
               `${STEAM_STORE}/appdetails?appids=${id}&filters=basic,genres,categories`
             );
-            const app = data?.[id];
-            if (app?.success && app?.data) {
-              const d = app.data;
-              results[id] = {
-                found: true,
-                name: d.name,
-                type: d.type,
-                genres: (d.genres ?? []).map((g) =>
-                  g.description.toLowerCase().replace(/\s+/g, "-")
-                ),
-                categories: (d.categories ?? []).map((c) =>
-                  c.description.toLowerCase().replace(/\s+/g, "-")
-                ),
-                background: `https://media.steampowered.com/steamapp/${id}/header.jpg`,
-              };
-            } else {
-              results[id] = { found: false };
-            }
+            results[id] = parseSteamApp(id, data?.[id], false);
           } catch {
             results[id] = { found: false };
           }
         })
       );
 
+      res.setHeader("Cache-Control", "public, s-maxage=86400, stale-while-revalidate=604800");
       return res.status(200).json({ results });
     }
 
     // ── Get player profile ────────────────────────────────────────────────────
     if (action === "profile") {
-      if (!steamid) return res.status(400).json({ error: "Missing steamid param" });
+      if (!STEAM_KEY) return res.status(500).json({ error: "STEAM_API is not configured" });
+      if (!steamid || !STEAM_ID_RE.test(String(steamid))) {
+        return res.status(400).json({ error: "Invalid or missing steamid param" });
+      }
       const data = await fetchJSON(
         `${STEAM_API}/ISteamUser/GetPlayerSummaries/v2/?key=${STEAM_KEY}&steamids=${steamid}`
       );
@@ -151,29 +151,36 @@ export default async function handler(req, res) {
       });
     }
 
-    // ── Save full state to SQLite ─────────────────────────────────────────────
+    // ── Save full state to Turso ──────────────────────────────────────────────
     if (action === "savestate") {
       if (req.method !== "POST") return res.status(405).json({ error: "Method not allowed" });
       const { steamId, library, preferences, profile } = req.body ?? {};
-      if (!steamId) return res.status(400).json({ error: "Missing steamId" });
-      if (profile) await saveUser(profile);
-      if (Array.isArray(library)) await saveLibrary(steamId, library);
-      if (preferences) await savePreferences(steamId, preferences);
+      if (!steamId || !STEAM_ID_RE.test(String(steamId))) {
+        return res.status(400).json({ error: "Invalid or missing steamId" });
+      }
+      if (Array.isArray(library) && library.length > MAX_LIBRARY_ITEMS) {
+        return res.status(413).json({ error: "Library exceeds maximum allowed size" });
+      }
+      if (profile && typeof profile === "object") await saveUser({ ...profile, steamid: String(steamId) });
+      if (Array.isArray(library)) await saveLibrary(String(steamId), library);
+      if (preferences && typeof preferences === "object") await savePreferences(String(steamId), preferences);
       return res.status(200).json({ success: true });
     }
 
     // ── Load full state from Turso ────────────────────────────────────────────
     if (action === "getstate") {
       const { steamId } = req.query;
-      if (!steamId) return res.status(400).json({ error: "Missing steamId" });
-      return res.status(200).json(await getFullState(steamId));
+      if (!steamId || !STEAM_ID_RE.test(String(steamId))) {
+        return res.status(400).json({ error: "Invalid or missing steamId" });
+      }
+      return res.status(200).json(await getFullState(String(steamId)));
     }
 
-    return res.status(400).json({ error: `Unknown action: ${action}` });
+    return res.status(400).json({ error: "Unknown action" });
 
   } catch (err) {
     console.error("Steam proxy error:", err);
-    return res.status(500).json({ error: err.message || "Internal proxy error." });
+    return res.status(500).json({ error: "Internal proxy error." });
   }
 }
 

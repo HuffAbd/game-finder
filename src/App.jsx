@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState, useRef } from "react";
-const STEAM_PROXY = "https://game-finder-weld.vercel.app";
+
+const steamHeaderUrl = (appid) =>
+  `https://cdn.akamai.steamstatic.com/steam/apps/${appid}/header.jpg`;
 
 // rawg — game search, genres, cover art (proxied through /api/rawg)
 async function rawgFetch(path, params = {}) {
@@ -51,46 +53,25 @@ function fuzzyScore(a, b) {
   return union === 0 ? 0 : intersection / union;
 }
 
-// pull genres + cover art for a game — steam is more accurate for genres, rawg for art
-async function enrichGame(title, appid) {
-  let steamData = null;
-  let rawgData  = null;
-
-  // ask steam what this app actually is (catches tools, dlc, mods that rawg mislabels)
-  if (appid) {
+// batch-fetch steam metadata (20 appids per request) and fall back to rawg only when needed
+async function fetchSteamBatchDetails(appids) {
+  const results = {};
+  for (let i = 0; i < appids.length; i += 20) {
+    const chunk = appids.slice(i, i + 20);
     try {
-      const r = await fetch(
-        `${STEAM_PROXY}/api/steam?action=appdetails&appid=${appid}`
-      );
-      if (r.ok) {
-        const d = await r.json();
-        if (d.found) steamData = d;
-        else console.warn(`[Steam] appid ${appid} not found`);
-      } else {
-        console.warn(`[Steam] appdetails failed: HTTP ${r.status}`);
-      }
-    } catch (e) { console.warn("[Steam] appdetails error:", e.message); }
+      const data = await steamProxy({ action: "batchdetails", appids: chunk.join(",") });
+      Object.assign(results, data.results ?? {});
+    } catch { /* ignore chunk error */ }
   }
+  return results;
+}
 
-  // check rawg for cover art — but only if the title is a close enough match
+async function rawgFallback(title) {
   try {
     const g = await rawgSearchOne(title);
-    if (g) {
-      const score = fuzzyScore(title, g.name);
-      console.log(`[RAWG] "${title}" → "${g.name}" score=${score.toFixed(2)}`);
-      if (score >= 0.6) rawgData = g;
-      else console.warn(`[RAWG] Rejected poor match: "${title}" → "${g.name}"`);
-    }
+    if (g && fuzzyScore(title, g.name) >= 0.6) return g;
   } catch { /* ignore */ }
-
-  const genres     = steamData?.genres?.length
-    ? steamData.genres
-    : (rawgData?.genres ?? []).map((x) => x.slug);
-  const background = rawgData?.background_image ?? steamData?.background ?? null;
-  const rawgId     = rawgData ? String(rawgData.id) : null;
-  const isNonGame  = steamData?.type && steamData.type !== "game";
-
-  return { rawgId, genres, background, isNonGame, steamMeta: steamData };
+  return null;
 }
 
 
@@ -171,9 +152,9 @@ Respond ONLY with a JSON array, no markdown, no explanation outside the JSON:
 ]`;
 }
 
-// routes all steam api calls through our vercel proxy
-async function steamProxy(proxyBase, params) {
-  const url = new URL(`${proxyBase.replace(/\/$/, "")}/api/steam`);
+// routes all steam api calls through our vercel serverless function
+async function steamProxy(params) {
+  const url = new URL("/api/steam", window.location.origin);
   Object.entries(params).forEach(([k, v]) => url.searchParams.set(k, v));
   const r = await fetch(url.toString());
   const json = await r.json();
@@ -217,8 +198,7 @@ export default function App() {
     Array.isArray(saved?.library) ? saved.library : []
   );
 
-  const steamProxyUrl = "https://game-finder-weld.vercel.app";
-  const [steamProfile, setSteamProfile]   = useState(() => saved?.steamProfile ?? null);
+  const [steamProfile, setSteamProfile] = useState(() => saved?.steamProfile ?? null);
 
   // recs from gemini, each with rawg data attached for cover art
   const [aiRecs, setAiRecs]           = useState(() => saved?.aiRecs ?? []);
@@ -233,7 +213,7 @@ export default function App() {
     saveState({ preferences, library, steamProfile, aiRecs, aiLastRun });
     if (!steamProfile || dbSyncedFor !== steamProfile.steamid) return;
     const timer = setTimeout(() => {
-      fetch(`${STEAM_PROXY}/api/steam?action=savestate`, {
+      fetch("/api/steam?action=savestate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -257,9 +237,7 @@ export default function App() {
     let cancelled = false;
     (async () => {
       try {
-        const r = await fetch(
-          `${STEAM_PROXY}/api/steam?action=getstate&steamId=${steamId}`
-        );
+        const r = await fetch(`/api/steam?action=getstate&steamId=${encodeURIComponent(steamId)}`);
         if (!r.ok || cancelled) return;
         const { library: dbLibrary, preferences: dbPrefs } = await r.json();
         if (Array.isArray(dbLibrary) && dbLibrary.length > 0) {
@@ -343,65 +321,78 @@ export default function App() {
     }, ...prev]);
   }
 
-  async function addSteamGamesToLibrary(steamGames) {
-    const newEntries = [];
-    setLibrary((prev) => {
-      const existingTitles = new Set(prev.map((x) => x.title.toLowerCase()));
-      const toAdd = steamGames
-        .filter((g) => !existingTitles.has(g.name.toLowerCase()))
-        .map((g) => ({
-          id: uid(), rawgId: null, title: g.name,
-          background: `https://cdn.akamai.steamstatic.com/steam/apps/${g.appid}/header.jpg`, genres: [],
-          hours: Math.round((g.playtime_forever ?? 0) / 60),
-          rating: 0, source: "steam", appid: g.appid, enriched: false,
-        }));
-      newEntries.push(...toAdd);
-      return [...toAdd, ...prev];
-    });
-    for (const entry of newEntries) {
-      await new Promise((r) => setTimeout(r, 350));
-      const match = await enrichGame(entry.title, entry.appid);
-      if (match) {
-        setLibrary((prev) => prev.map((g) =>
-          g.id === entry.id
-            ? {
-                ...g,
-                rawgId: match.rawgId,
-                genres: match.genres,
-                background: g.appid
-                  ? `https://cdn.akamai.steamstatic.com/steam/apps/${g.appid}/header.jpg`
-                  : (match.background || g.background),
-                enriched: true,
-                isNonGame: match.isNonGame ?? false,
-              }
-            : g
-        ));
+  async function enrichEntries(entries) {
+    if (!entries.length) return;
+    const appids = entries.map((e) => e.appid).filter(Boolean);
+    const steamMap = appids.length ? await fetchSteamBatchDetails(appids) : {};
+
+    // First pass: apply batched Steam metadata immediately in one state update
+    const needsRawg = [];
+    const updates = new Map();
+    for (const entry of entries) {
+      const s = entry.appid ? steamMap[entry.appid] : null;
+      const steamData = s?.found ? s : null;
+      const genres = steamData?.genres ?? [];
+      const isNonGame = Boolean(steamData?.type && steamData.type !== "game");
+      if (genres.length > 0 || isNonGame) {
+        updates.set(entry.id, {
+          genres,
+          background: entry.appid ? steamHeaderUrl(entry.appid) : (steamData?.background ?? entry.background),
+          enriched: true,
+          isNonGame,
+        });
+      } else {
+        needsRawg.push({ entry, steamData });
       }
     }
+
+    if (updates.size > 0) {
+      setLibrary((prev) => prev.map((g) => updates.has(g.id) ? { ...g, ...updates.get(g.id) } : g));
+    }
+
+    // Second pass: only query RAWG for games Steam couldn't classify
+    for (const { entry, steamData } of needsRawg) {
+      await new Promise((r) => setTimeout(r, 200));
+      const rawgData = await rawgFallback(entry.title);
+      const genres = (rawgData?.genres ?? []).map((x) => x.slug);
+      setLibrary((prev) => prev.map((g) =>
+        g.id === entry.id
+          ? {
+              ...g,
+              rawgId: rawgData ? String(rawgData.id) : g.rawgId,
+              genres,
+              background: g.appid ? steamHeaderUrl(g.appid) : (rawgData?.background_image ?? steamData?.background ?? g.background),
+              enriched: true,
+              isNonGame: Boolean(steamData?.type && steamData.type !== "game"),
+            }
+          : g
+      ));
+    }
+  }
+
+  async function addSteamGamesToLibrary(steamGames) {
+    const existingTitles = new Set(library.map((x) => x.title.trim().toLowerCase()));
+    const seen = new Set();
+    const newEntries = [];
+    for (const g of steamGames) {
+      const key = g.name.trim().toLowerCase();
+      if (existingTitles.has(key) || seen.has(key)) continue;
+      seen.add(key);
+      newEntries.push({
+        id: uid(), rawgId: null, title: g.name,
+        background: steamHeaderUrl(g.appid), genres: [],
+        hours: Math.round((g.playtime_forever ?? 0) / 60),
+        rating: 0, source: "steam", appid: g.appid, enriched: false,
+      });
+    }
+    if (!newEntries.length) return;
+    setLibrary((prev) => [...newEntries, ...prev]);
+    await enrichEntries(newEntries);
   }
 
   async function enrichUnclassified() {
     const unclassified = library.filter((g) => g.source === "steam" && (!g.genres || g.genres.length === 0));
-    for (const entry of unclassified) {
-      await new Promise((r) => setTimeout(r, 350));
-      const match = await enrichGame(entry.title, entry.appid);
-      if (match) {
-        setLibrary((prev) => prev.map((g) =>
-          g.id === entry.id
-            ? {
-                ...g,
-                rawgId: match.rawgId,
-                genres: match.genres,
-                background: g.appid
-                  ? `https://cdn.akamai.steamstatic.com/steam/apps/${g.appid}/header.jpg`
-                  : (match.background || g.background),
-                enriched: true,
-                isNonGame: match.isNonGame ?? false,
-              }
-            : g
-        ));
-      }
-    }
+    await enrichEntries(unclassified);
   }
 
   function rateGame(id, rating) {
@@ -414,10 +405,10 @@ export default function App() {
     setLibrary((prev) => prev.map((g) => g.id === id ? { ...g, hours: Number(hours) || 0 } : g));
   }
 
-  const totalHours     = useMemo(() => library.reduce((s, g) => s + (g.hours || 0), 0), [library]);
-  const steamGamesCount = library.filter((g) => g.source === "steam").length;
-  const ratedCount     = library.filter((g) => g.rating > 0).length;
-  const libraryIds     = useMemo(() => new Set(library.map((x) => x.rawgId).filter(Boolean)), [library]);
+  const totalHours      = useMemo(() => library.reduce((s, g) => s + (g.hours || 0), 0), [library]);
+  const steamGamesCount = useMemo(() => library.filter((g) => g.source === "steam").length, [library]);
+  const ratedCount      = useMemo(() => library.filter((g) => g.rating > 0).length, [library]);
+  const libraryIds      = useMemo(() => new Set(library.map((x) => x.rawgId).filter(Boolean)), [library]);
 
   return (
     <div className="min-h-screen bg-zinc-950 text-white">
@@ -479,9 +470,9 @@ export default function App() {
           {tab === "library" && (
             <LibraryTab
               library={library} totalHours={totalHours}
+              ratedCount={ratedCount} libraryIds={libraryIds}
               onAdd={addToLibrary} onRate={rateGame}
               onRemove={removeGame} onHours={updateHours}
-              steamProxyUrl={steamProxyUrl}
               steamProfile={steamProfile} setSteamProfile={setSteamProfile}
               onImportSteam={addSteamGamesToLibrary}
               steamGamesCount={steamGamesCount}
@@ -613,9 +604,7 @@ function AiRecCard({ rec, inLibrary, onAdd }) {
   const steamUrl = rec.appid
     ? `https://store.steampowered.com/app/${rec.appid}`
     : `https://store.steampowered.com/search/?term=${encodeURIComponent(rec.title)}`;
-  const thumbnail = rec.appid
-    ? `https://cdn.akamai.steamstatic.com/steam/apps/${rec.appid}/header.jpg`
-    : g?.background_image;
+  const thumbnail = rec.appid ? steamHeaderUrl(rec.appid) : g?.background_image;
 
   return (
     <div className="group rounded-2xl bg-black/30 border border-white/10 overflow-hidden hover:border-white/20 transition">
@@ -746,13 +735,15 @@ function PreferencesTab({ preferences, setPreferences, rawgGenres, genresLoaded 
 }
 
 // library tab — search, sort, steam import
-function LibraryTab({ library, totalHours, onAdd, onRate, onRemove, onHours, steamProxyUrl, steamProfile, setSteamProfile, onImportSteam, steamGamesCount, onEnrichUnclassified }) {
+function LibraryTab({ library, totalHours, ratedCount, libraryIds, onAdd, onRate, onRemove, onHours, steamProfile, setSteamProfile, onImportSteam, steamGamesCount, onEnrichUnclassified }) {
   const [query, setQuery]             = useState("");
   const [searchResults, setSearchResults] = useState([]);
   const [searching, setSearching]     = useState(false);
   const [filterRated, setFilterRated] = useState(false);
   const [sortBy, setSortBy]           = useState("recent");
   const debounceRef                   = useRef(null);
+
+  useEffect(() => () => clearTimeout(debounceRef.current), []);
 
   function handleSearch(val) {
     setQuery(val);
@@ -765,8 +756,6 @@ function LibraryTab({ library, totalHours, onAdd, onRate, onRemove, onHours, ste
     }, 500);
   }
 
-  const libraryIds = new Set(library.map((x) => x.rawgId));
-
   const visible = useMemo(() => {
     let items = [...library];
     if (filterRated) items = items.filter((g) => g.rating > 0);
@@ -776,12 +765,9 @@ function LibraryTab({ library, totalHours, onAdd, onRate, onRemove, onHours, ste
     return items;
   }, [library, filterRated, sortBy]);
 
-  const ratedCount = library.filter((g) => g.rating > 0).length;
-
   return (
     <div className="space-y-5">
       <SteamConnectCard
-        proxyUrl={steamProxyUrl}
         profile={steamProfile} setProfile={setSteamProfile}
         onImport={onImportSteam} importedCount={steamGamesCount}
       />
@@ -873,13 +859,12 @@ function LibraryTab({ library, totalHours, onAdd, onRate, onRemove, onHours, ste
 }
 
 // steam connect + import card
-function SteamConnectCard({ proxyUrl, profile, setProfile, onImport, importedCount }) {
-  const [phase, setPhase]             = useState(profile ? "connected" : "enter-id");
-  const [steamInput, setSteamInput]   = useState("");
-  const [error, setError]             = useState("");
-  const [loading, setLoading]         = useState(false);
+function SteamConnectCard({ profile, setProfile, onImport, importedCount }) {
+  const [steamInput, setSteamInput]       = useState("");
+  const [error, setError]                 = useState("");
+  const [loading, setLoading]             = useState(false);
   const [importLoading, setImportLoading] = useState(false);
-  const [importDone, setImportDone]   = useState(importedCount > 0);
+  const importDone = importedCount > 0;
 
   async function handleConnect() {
     const input = steamInput.trim();
@@ -893,12 +878,11 @@ function SteamConnectCard({ proxyUrl, profile, setProfile, onImport, importedCou
         steamid = idMatch[1];
       } else {
         const vanity = vanityMatch ? vanityMatch[1] : input;
-        const resolved = await steamProxy(proxyUrl, { action: "resolve", vanity });
+        const resolved = await steamProxy({ action: "resolve", vanity });
         steamid = resolved.steamid;
       }
-      const prof = await steamProxy(proxyUrl, { action: "profile", steamid });
+      const prof = await steamProxy({ action: "profile", steamid });
       setProfile({ ...prof, steamid });
-      setPhase("connected");
     } catch (e) {
       setError(e.message || "Could not find Steam profile.");
     } finally { setLoading(false); }
@@ -908,24 +892,23 @@ function SteamConnectCard({ proxyUrl, profile, setProfile, onImport, importedCou
     if (!profile) return;
     setImportLoading(true); setError("");
     try {
-      const data = await steamProxy(proxyUrl, { action: "games", steamid: profile.steamid });
+      const data = await steamProxy({ action: "games", steamid: profile.steamid });
       if (data.private) {
         setError("Your Steam library is private. Set Game Details to Public in your Steam Privacy Settings.");
         return;
       }
-      onImport(data.games ?? []);
-      setImportDone(true);
+      await onImport(data.games ?? []);
     } catch (e) {
       setError(e.message || "Import failed.");
     } finally { setImportLoading(false); }
   }
 
   function handleDisconnect() {
-    setProfile(null); setPhase("enter-id");
-    setSteamInput(""); setError(""); setImportDone(false);
+    setProfile(null);
+    setSteamInput(""); setError("");
   }
 
-  if (phase === "enter-id") return (
+  if (!profile) return (
     <div className="rounded-2xl bg-linear-to-br from-blue-900/30 to-blue-950/30 border border-blue-500/20 p-5">
       <div className="flex items-center justify-between gap-3 mb-3">
         <div className="flex items-center gap-3">
@@ -1041,7 +1024,7 @@ function LibraryItem({ game, onRate, onRemove, onHours }) {
                 <button onClick={() => setEditing(false)} className="text-red-400 hover:text-red-300">✕</button>
               </div>
             ) : (
-              <button onClick={() => setEditing(true)} className="hover:text-white/70 transition">🕐 {game.hours || 0}h played</button>
+              <button onClick={() => { setHoursVal(String(game.hours || 0)); setEditing(true); }} className="hover:text-white/70 transition">🕐 {game.hours || 0}h played</button>
             )}
           </div>
         </div>
