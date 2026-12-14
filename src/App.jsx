@@ -64,11 +64,61 @@ async function fetchGenres() {
   return d.results;
 }
 
+function cleanSearchTitle(title) {
+  return String(title ?? "").replace(/[®™©]/g, "").replace(/\s+/g, " ").trim();
+}
+
+function canonicalTitle(title) {
+  return cleanSearchTitle(title)
+    .toLowerCase()
+    .replace(/[:\-–—]/g, " ")
+    .replace(/\b(enhanced|definitive|remastered|complete|special|anniversary|collector'?s|ultimate|deluxe|standard|legacy|redux|goty|game of the year|director'?s cut|hd)(\s+edition)?\b/g, "")
+    .replace(/\bedition\b/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function mergeGameEntries(a, b) {
+  const editionRe = /\b(enhanced|definitive|remastered|director'?s cut|complete|special|anniversary)\b/i;
+  const pickB =
+    (b.hours ?? 0) > (a.hours ?? 0) ||
+    ((b.hours ?? 0) === (a.hours ?? 0) && (b.rating ?? 0) > (a.rating ?? 0)) ||
+    ((b.hours ?? 0) === (a.hours ?? 0) && (b.rating ?? 0) === (a.rating ?? 0) && editionRe.test(b.title) && !editionRe.test(a.title));
+  const primary = pickB ? b : a;
+  const secondary = pickB ? a : b;
+  return {
+    ...secondary,
+    ...primary,
+    rating: Math.max(a.rating ?? 0, b.rating ?? 0),
+    hours: Math.max(a.hours ?? 0, b.hours ?? 0),
+    genres: (primary.genres?.length ?? 0) >= (secondary.genres?.length ?? 0)
+      ? (primary.genres ?? [])
+      : (secondary.genres ?? []),
+    background: primary.background || secondary.background || null,
+    rawgId: primary.rawgId || secondary.rawgId || null,
+    appid: primary.appid ?? secondary.appid ?? null,
+    isNonGame: Boolean(primary.isNonGame && secondary.isNonGame),
+  };
+}
+
+function dedupeLibrary(items) {
+  const byTitle = new Map();
+  for (const g of items) {
+    if (!g?.title) continue;
+    const key = canonicalTitle(g.title);
+    const existing = byTitle.get(key);
+    byTitle.set(key, existing ? mergeGameEntries(existing, g) : g);
+  }
+  return [...byTitle.values()];
+}
+
 async function rawgSearchOne(title) {
+  const cleaned = cleanSearchTitle(title);
+  if (!cleaned) return null;
   try {
-    const d1 = await rawgFetch("/games", { search: title, page_size: 1, search_exact: true });
+    const d1 = await rawgFetch("/games", { search: cleaned, page_size: 1, search_exact: true });
     if (d1.results?.[0]) return d1.results[0];
-    const d2 = await rawgFetch("/games", { search: title, page_size: 1 });
+    const d2 = await rawgFetch("/games", { search: cleaned, page_size: 1 });
     return d2.results?.[0] ?? null;
   } catch { return null; }
 }
@@ -241,7 +291,7 @@ export default function App() {
   });
 
   const [library, setLibrary] = useState(() =>
-    Array.isArray(saved?.library) ? saved.library : []
+    Array.isArray(saved?.library) ? dedupeLibrary(saved.library) : []
   );
 
   const [steamProfile, setSteamProfile] = useState(() => saved?.steamProfile ?? null);
@@ -287,18 +337,7 @@ export default function App() {
         if (!r.ok || cancelled) return;
         const { library: dbLibrary, preferences: dbPrefs } = await r.json();
         if (Array.isArray(dbLibrary) && dbLibrary.length > 0) {
-          setLibrary((prev) => {
-            const byTitle = new Map();
-            for (const g of prev) byTitle.set(g.title.trim().toLowerCase(), g);
-            for (const g of dbLibrary) {
-              const key = g.title.trim().toLowerCase();
-              const existing = byTitle.get(key);
-              if (!existing || g.rating > existing.rating || (g.genres?.length ?? 0) > (existing.genres?.length ?? 0)) {
-                byTitle.set(key, g);
-              }
-            }
-            return [...byTitle.values()];
-          });
+          setLibrary((prev) => dedupeLibrary([...prev, ...dbLibrary]));
         }
         if (dbPrefs && (dbPrefs.genreSlugs?.length || dbPrefs.playStyles?.length)) {
           setPreferences((prev) => (
@@ -367,24 +406,37 @@ export default function App() {
     }, ...prev]);
   }
 
-  async function enrichEntries(entries) {
+  async function enrichEntries(entries, { forceRefreshArt = false } = {}) {
     if (!entries.length) return;
     const appids = entries.map((e) => e.appid).filter(Boolean);
     const steamMap = appids.length ? await fetchSteamBatchDetails(appids) : {};
 
-    // First pass: apply batched Steam genres/type immediately (and Steam art as interim fallback)
+    // First pass: apply Steam's live Store header_image + genres immediately (batched 20 at a time)
+    const needsRawg = [];
     const steamUpdates = new Map();
     for (const entry of entries) {
       const s = entry.appid ? steamMap[entry.appid] : null;
       const steamData = s?.found ? s : null;
       const genres = steamData?.genres ?? [];
       const isNonGame = Boolean(steamData?.type && steamData.type !== "game");
-      if (steamData) {
+      const steamArt = steamData?.background || null;
+
+      if (steamData && (genres.length > 0 || isNonGame) && steamArt) {
         steamUpdates.set(entry.id, {
-          genres: genres.length ? genres : entry.genres,
-          background: entry.background || steamData.background || (entry.appid ? steamHeaderUrl(entry.appid) : null),
+          genres: genres.length ? genres : (entry.genres ?? []),
+          background: steamArt,
+          enriched: true,
           isNonGame,
         });
+      } else {
+        if (steamData) {
+          steamUpdates.set(entry.id, {
+            genres: genres.length ? genres : (entry.genres ?? []),
+            background: steamArt ?? (forceRefreshArt ? null : entry.background),
+            isNonGame,
+          });
+        }
+        needsRawg.push({ entry, steamData });
       }
     }
 
@@ -392,22 +444,20 @@ export default function App() {
       setLibrary((prev) => prev.map((g) => steamUpdates.has(g.id) ? { ...g, ...steamUpdates.get(g.id) } : g));
     }
 
-    // Second pass: fetch RAWG cover art (primary) and fallback genres in small batches
+    // Second pass: fall back to RAWG only for games where Steam didn't return art or genres
     const CONCURRENCY = 4;
-    for (let i = 0; i < entries.length; i += CONCURRENCY) {
-      const batch = entries.slice(i, i + CONCURRENCY);
+    for (let i = 0; i < needsRawg.length; i += CONCURRENCY) {
+      const batch = needsRawg.slice(i, i + CONCURRENCY);
       const batchUpdates = new Map();
       await Promise.all(
-        batch.map(async (entry) => {
-          const s = entry.appid ? steamMap[entry.appid] : null;
-          const steamData = s?.found ? s : null;
+        batch.map(async ({ entry, steamData }) => {
           const rawgData = await rawgFallback(entry.title);
           const steamGenres = steamData?.genres ?? [];
           const rawgGenres = (rawgData?.genres ?? []).map((x) => x.slug);
           const genres = steamGenres.length ? steamGenres : (rawgGenres.length ? rawgGenres : (entry.genres ?? []));
           const background =
-            rawgData?.background_image ??
             steamData?.background ??
+            rawgData?.background_image ??
             (entry.appid ? steamHeaderUrl(entry.appid) : entry.background);
 
           batchUpdates.set(entry.id, {
@@ -422,37 +472,38 @@ export default function App() {
       if (batchUpdates.size > 0) {
         setLibrary((prev) => prev.map((g) => batchUpdates.has(g.id) ? { ...g, ...batchUpdates.get(g.id) } : g));
       }
-      if (i + CONCURRENCY < entries.length) {
+      if (i + CONCURRENCY < needsRawg.length) {
         await new Promise((r) => setTimeout(r, 150));
       }
     }
   }
 
   async function addSteamGamesToLibrary(steamGames) {
-    const existingTitles = new Set(library.map((x) => x.title.trim().toLowerCase()));
-    const seen = new Set();
-    const newEntries = [];
-    for (const g of steamGames) {
-      const key = g.name.trim().toLowerCase();
-      if (existingTitles.has(key) || seen.has(key)) continue;
-      seen.add(key);
-      newEntries.push({
+    const existingKeys = new Set(library.map((x) => canonicalTitle(x.title)));
+    const incoming = dedupeLibrary(
+      steamGames.map((g) => ({
         id: uid(), rawgId: null, title: g.name,
         background: steamHeaderUrl(g.appid), genres: [],
         hours: Math.round((g.playtime_forever ?? 0) / 60),
         rating: 0, source: "steam", appid: g.appid, enriched: false,
-      });
-    }
+      }))
+    );
+    const newEntries = incoming.filter((g) => !existingKeys.has(canonicalTitle(g.title)));
     if (!newEntries.length) return;
-    setLibrary((prev) => [...newEntries, ...prev]);
+    setLibrary((prev) => dedupeLibrary([...newEntries, ...prev]));
     await enrichEntries(newEntries);
   }
 
   async function enrichUnclassified() {
     const needsMatch = library.filter(
-      (g) => g.source === "steam" && (!g.genres || g.genres.length === 0 || !g.rawgId)
+      (g) => g.source === "steam" && (!g.genres || g.genres.length === 0)
     );
     await enrichEntries(needsMatch);
+  }
+
+  async function refreshSteamCovers() {
+    const steamEntries = library.filter((g) => g.source === "steam" && g.appid);
+    await enrichEntries(steamEntries, { forceRefreshArt: true });
   }
 
   function rateGame(id, rating) {
@@ -537,6 +588,7 @@ export default function App() {
               onImportSteam={addSteamGamesToLibrary}
               steamGamesCount={steamGamesCount}
               onEnrichUnclassified={enrichUnclassified}
+              onRefreshCovers={refreshSteamCovers}
             />
           )}
         </div>
@@ -670,8 +722,9 @@ function AiRecCard({ rec, inLibrary, onAdd }) {
         {/* thumbnail, links to steam */}
         <a href={steamUrl} target="_blank" rel="noopener noreferrer" className="relative w-28 sm:w-36 shrink-0 overflow-hidden">
           <GameImage
-            src={g?.background_image}
+            src={rec.appid ? steamHeaderUrl(rec.appid) : g?.background_image}
             appid={rec.appid}
+            fallbackSrc={g?.background_image}
             alt={rec.title}
             className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
             placeholderClassName="w-full h-full min-h-25 bg-white/5 flex items-center justify-center text-3xl"
@@ -796,13 +849,20 @@ function PreferencesTab({ preferences, setPreferences, rawgGenres, genresLoaded 
 }
 
 // library tab — search, sort, steam import
-function LibraryTab({ library, totalHours, ratedCount, libraryIds, onAdd, onRate, onRemove, onHours, steamProfile, setSteamProfile, onImportSteam, steamGamesCount, onEnrichUnclassified }) {
+function LibraryTab({ library, totalHours, ratedCount, libraryIds, onAdd, onRate, onRemove, onHours, steamProfile, setSteamProfile, onImportSteam, steamGamesCount, onEnrichUnclassified, onRefreshCovers }) {
   const [query, setQuery]             = useState("");
   const [searchResults, setSearchResults] = useState([]);
   const [searching, setSearching]     = useState(false);
+  const [refreshingArt, setRefreshingArt] = useState(false);
   const [filterRated, setFilterRated] = useState(false);
   const [sortBy, setSortBy]           = useState("recent");
   const debounceRef                   = useRef(null);
+
+  async function handleRefreshCovers() {
+    setRefreshingArt(true);
+    try { await onRefreshCovers(); }
+    finally { setRefreshingArt(false); }
+  }
 
   useEffect(() => () => clearTimeout(debounceRef.current), []);
 
@@ -840,10 +900,10 @@ function LibraryTab({ library, totalHours, ratedCount, libraryIds, onAdd, onRate
         </div>
       )}
 
-      {/* nudge to match steam games missing rawg art or genres */}
-      {library.some((g) => g.source === "steam" && (!g.genres || g.genres.length === 0 || !g.rawgId)) && (
+      {/* nudge to match steam games missing genres */}
+      {library.some((g) => g.source === "steam" && (!g.genres || g.genres.length === 0)) && (
         <div className="rounded-xl bg-blue-600/10 border border-blue-500/20 px-4 py-3 text-sm text-blue-300 flex items-center justify-between gap-3">
-          <span>🔍 Some Steam games can be matched to RAWG for cover art &amp; genre data.</span>
+          <span>🔍 Some Steam games need genre data matched.</span>
           <button onClick={onEnrichUnclassified} className="shrink-0 rounded-lg bg-blue-600 hover:bg-blue-500 px-3 py-1.5 text-xs font-semibold text-white transition">
             Match Now
           </button>
@@ -891,6 +951,11 @@ function LibraryTab({ library, totalHours, ratedCount, libraryIds, onAdd, onRate
             <p className="text-xs text-white/40 mt-0.5">{library.length} games · {totalHours}h total · {ratedCount} rated</p>
           </div>
           <div className="flex items-center gap-2 flex-wrap">
+            {steamGamesCount > 0 && (
+              <button onClick={handleRefreshCovers} disabled={refreshingArt}
+                className="text-xs px-3 py-1.5 rounded-lg border border-white/10 text-white/50 hover:text-white disabled:opacity-40 transition"
+              >{refreshingArt ? "Refreshing…" : "🖼️ Refresh Covers"}</button>
+            )}
             <button onClick={() => setFilterRated((v) => !v)}
               className={["text-xs px-3 py-1.5 rounded-lg border transition",
                 filterRated ? "bg-purple-600/30 border-purple-500/50 text-purple-300" : "border-white/10 text-white/50 hover:text-white"].join(" ")}
@@ -1050,8 +1115,8 @@ function LibraryItem({ game, onRate, onRemove, onHours }) {
             src={game.background}
             appid={game.appid}
             alt={game.title}
-            className="h-14 w-20 rounded-lg object-cover hover:opacity-80 transition"
-            placeholderClassName="h-14 w-20 rounded-lg bg-white/5 flex items-center justify-center text-xl hover:bg-white/10 transition"
+            className="h-13 w-28 rounded-lg object-cover hover:opacity-80 transition"
+            placeholderClassName="h-13 w-28 rounded-lg bg-white/5 flex items-center justify-center text-xl hover:bg-white/10 transition"
           />
         </a>
         <div className="flex-1 min-w-0">

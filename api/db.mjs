@@ -85,17 +85,50 @@ export async function saveUser(profile) {
   });
 }
 
+function canonicalTitle(title) {
+  return String(title ?? "")
+    .replace(/[®™©]/g, "")
+    .toLowerCase()
+    .replace(/[:\-–—]/g, " ")
+    .replace(/\b(enhanced|definitive|remastered|complete|special|anniversary|collector'?s|ultimate|deluxe|standard|legacy|redux|goty|game of the year|director'?s cut|hd)(\s+edition)?\b/g, "")
+    .replace(/\bedition\b/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function mergeGameEntries(a, b) {
+  // Prefer the entry with more playtime/rating, or the newer edition title if tied
+  const editionRe = /\b(enhanced|definitive|remastered|director'?s cut|complete|special|anniversary)\b/i;
+  const pickB =
+    (b.hours ?? 0) > (a.hours ?? 0) ||
+    ((b.hours ?? 0) === (a.hours ?? 0) && (b.rating ?? 0) > (a.rating ?? 0)) ||
+    ((b.hours ?? 0) === (a.hours ?? 0) && (b.rating ?? 0) === (a.rating ?? 0) && editionRe.test(b.title) && !editionRe.test(a.title));
+  const primary = pickB ? b : a;
+  const secondary = pickB ? a : b;
+  return {
+    ...secondary,
+    ...primary,
+    rating: Math.max(a.rating ?? 0, b.rating ?? 0),
+    hours: Math.max(a.hours ?? 0, b.hours ?? 0),
+    genres: (primary.genres?.length ?? 0) >= (secondary.genres?.length ?? 0)
+      ? (primary.genres ?? [])
+      : (secondary.genres ?? []),
+    background: primary.background || secondary.background || null,
+    rawgId: primary.rawgId || secondary.rawgId || null,
+    appid: primary.appid ?? secondary.appid ?? null,
+    isNonGame: Boolean(primary.isNonGame && secondary.isNonGame),
+  };
+}
+
 export async function saveLibrary(steamId, libraryArray) {
   const client = await getDb();
-  // Deduplicate by lowercase title so the DB never stores duplicate games for a user
+  // Deduplicate by canonical title (merges edition variants like "Little Nightmares" + "Enhanced Edition")
   const byTitle = new Map();
   for (const g of libraryArray) {
     if (!g?.title) continue;
-    const key = g.title.trim().toLowerCase();
+    const key = canonicalTitle(g.title);
     const existing = byTitle.get(key);
-    if (!existing || (g.rating ?? 0) > (existing.rating ?? 0) || (g.genres?.length ?? 0) > (existing.genres?.length ?? 0)) {
-      byTitle.set(key, g);
-    }
+    byTitle.set(key, existing ? mergeGameEntries(existing, g) : g);
   }
   const uniqueGames = [...byTitle.values()];
 
@@ -190,7 +223,7 @@ export async function getFullState(steamId) {
 
   const user = userRes.rows[0] ?? null;
 
-  // Deduplicate by lowercase title in case legacy duplicate rows exist
+  // Deduplicate by canonical title (merges legacy duplicates & edition variants)
   const libraryByTitle = new Map();
   for (const g of libraryRes.rows) {
     const item = {
@@ -205,11 +238,9 @@ export async function getFullState(steamId) {
       appid:      g.appid,
       isNonGame:  g.is_non_game === 1,
     };
-    const key = item.title.trim().toLowerCase();
+    const key = canonicalTitle(item.title);
     const prev = libraryByTitle.get(key);
-    if (!prev || item.rating > prev.rating || item.genres.length > prev.genres.length || item.hours > prev.hours) {
-      libraryByTitle.set(key, item);
-    }
+    libraryByTitle.set(key, prev ? mergeGameEntries(prev, item) : item);
   }
   const library = [...libraryByTitle.values()];
 
