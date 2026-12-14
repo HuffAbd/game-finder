@@ -31,14 +31,27 @@ export default async function handler(req, res) {
       if (!gt || !GAMERTAG_RE.test(gt)) {
         return res.status(400).json({ error: "Invalid or missing Xbox Gamertag." });
       }
-      const r = await fetch(`${XBL_BASE}/friends/search?gt=${encodeURIComponent(gt)}`, { headers });
-      if (!r.ok) {
-        return res.status(r.status === 404 ? 404 : 502).json({ error: "Xbox profile not found." });
+      // OpenXBL lookup: try /search/{gt} first, then /friends/search?gt={gt} (and strip # if modern gamertag)
+      const variants = gt.includes("#") ? [gt, gt.replace("#", "")] : [gt];
+      let person = null;
+      for (const candidate of variants) {
+        for (const url of [
+          `${XBL_BASE}/search/${encodeURIComponent(candidate)}`,
+          `${XBL_BASE}/friends/search?gt=${encodeURIComponent(candidate)}`,
+        ]) {
+          const r = await fetch(url, { headers });
+          if (!r.ok) continue;
+          const data = await r.json().catch(() => null);
+          const found = data?.people?.[0] ?? (data?.xuid ? data : null);
+          if (found?.xuid) {
+            person = found;
+            break;
+          }
+        }
+        if (person) break;
       }
-      const data = await r.json();
-      const person = data?.people?.[0];
       if (!person?.xuid) {
-        return res.status(404).json({ error: "Xbox Gamertag not found." });
+        return res.status(404).json({ error: "Xbox Gamertag not found. Check spelling (if it has a # suffix, try with or without #)." });
       }
       return res.status(200).json({
         xuid: String(person.xuid),
