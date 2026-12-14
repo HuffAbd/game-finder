@@ -1,15 +1,10 @@
 import { useEffect, useMemo, useState, useRef } from "react";
-// api keys
-const RAWG_KEY = import.meta.env.VITE_RAWG_KEY;  // RAWG API key from environment variables
-const GEMINI_KEY = import.meta.env.VITE_GEMINI_KEY; // Google Cloud API key with access to Gemini from environment variables
 const STEAM_PROXY = "https://game-finder-weld.vercel.app";
 
-// rawg — game search, genres, cover art
-const RAWG = "https://api.rawg.io/api";
-
+// rawg — game search, genres, cover art (proxied through /api/rawg)
 async function rawgFetch(path, params = {}) {
-  const url = new URL(`${RAWG}${path}`);
-  url.searchParams.set("key", RAWG_KEY);
+  const url = new URL("/api/rawg", window.location.origin);
+  url.searchParams.set("path", path);
   Object.entries(params).forEach(([k, v]) => url.searchParams.set(k, v));
   const r = await fetch(url.toString());
   if (!r.ok) throw new Error(`RAWG ${r.status}`);
@@ -100,25 +95,19 @@ async function enrichGame(title, appid) {
 
 
 
-// gemini — prompt building + api call
-const GEMINI_URL =
-  `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent`;
-
+// gemini — prompt building + api call (proxied through /api/gemini)
 async function askGemini(prompt) {
-  const r = await fetch(GEMINI_URL, {
+  const r = await fetch("/api/gemini", {
     method: "POST",
-    headers: { "Content-Type": "application/json", "x-goog-api-key": GEMINI_KEY },
-    body: JSON.stringify({
-      contents: [{ parts: [{ text: prompt }] }],
-      generationConfig: { temperature: 0.7, maxOutputTokens: 8192 },
-    }),
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ prompt }),
   });
   if (!r.ok) {
     const err = await r.json().catch(() => ({}));
-    throw new Error(err?.error?.message || `Gemini ${r.status}`);
+    throw new Error(err?.error || `Gemini ${r.status}`);
   }
   const data = await r.json();
-  return data.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
+  return data.text ?? "";
 }
 
 // turns the library into the text block we send to gemini
