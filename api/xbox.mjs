@@ -6,8 +6,10 @@ const XBL_BASE = "https://api.xbl.io/v2";
 const GAMERTAG_RE = /^[a-zA-Z0-9 #_-]{1,32}$/;
 const XUID_RE = /^\d{10,20}$/;
 
-function extractXboxProfile(data, fallbackGt) {
-  if (!data || typeof data !== "object") return null;
+function extractXboxProfile(raw, fallbackGt) {
+  if (!raw || typeof raw !== "object") return null;
+  // OpenXBL v2 sometimes wraps responses in { code, content: { ... } }
+  const data = raw.content && typeof raw.content === "object" ? raw.content : raw;
 
   // Format 1: { profileUsers: [{ id, settings: [{ id, value }] }] }
   const pu = data.profileUsers?.[0];
@@ -90,7 +92,8 @@ export default async function handler(req, res) {
               profile = parsed;
               break;
             }
-            lastDetail = `Unexpected shape: ${Object.keys(data ?? {}).join(",")}`;
+            const inner = data?.content && typeof data.content === "object" ? data.content : data;
+            lastDetail = `Unexpected shape: ${Object.keys(inner ?? {}).join(",")}`;
           } catch (e) {
             lastDetail = e.message || "fetch error";
           }
@@ -123,7 +126,8 @@ export default async function handler(req, res) {
       ]) {
         const r = await fetch(url, { headers });
         if (!r.ok) continue;
-        const data = await r.json().catch(() => null);
+        const raw = await r.json().catch(() => null);
+        const data = raw?.content && typeof raw.content === "object" ? raw.content : raw;
         if (Array.isArray(data?.titles)) {
           titles = data.titles;
           break;
