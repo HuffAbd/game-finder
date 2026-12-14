@@ -372,47 +372,59 @@ export default function App() {
     const appids = entries.map((e) => e.appid).filter(Boolean);
     const steamMap = appids.length ? await fetchSteamBatchDetails(appids) : {};
 
-    // First pass: apply batched Steam metadata immediately in one state update
-    const needsRawg = [];
-    const updates = new Map();
+    // First pass: apply batched Steam genres/type immediately (and Steam art as interim fallback)
+    const steamUpdates = new Map();
     for (const entry of entries) {
       const s = entry.appid ? steamMap[entry.appid] : null;
       const steamData = s?.found ? s : null;
       const genres = steamData?.genres ?? [];
       const isNonGame = Boolean(steamData?.type && steamData.type !== "game");
-      if (genres.length > 0 || isNonGame) {
-        updates.set(entry.id, {
-          genres,
-          background: steamData?.background ?? (entry.appid ? steamHeaderUrl(entry.appid) : entry.background),
-          enriched: true,
+      if (steamData) {
+        steamUpdates.set(entry.id, {
+          genres: genres.length ? genres : entry.genres,
+          background: entry.background || steamData.background || (entry.appid ? steamHeaderUrl(entry.appid) : null),
           isNonGame,
         });
-      } else {
-        needsRawg.push({ entry, steamData });
       }
     }
 
-    if (updates.size > 0) {
-      setLibrary((prev) => prev.map((g) => updates.has(g.id) ? { ...g, ...updates.get(g.id) } : g));
+    if (steamUpdates.size > 0) {
+      setLibrary((prev) => prev.map((g) => steamUpdates.has(g.id) ? { ...g, ...steamUpdates.get(g.id) } : g));
     }
 
-    // Second pass: only query RAWG for games Steam couldn't classify
-    for (const { entry, steamData } of needsRawg) {
-      await new Promise((r) => setTimeout(r, 200));
-      const rawgData = await rawgFallback(entry.title);
-      const genres = (rawgData?.genres ?? []).map((x) => x.slug);
-      setLibrary((prev) => prev.map((g) =>
-        g.id === entry.id
-          ? {
-              ...g,
-              rawgId: rawgData ? String(rawgData.id) : g.rawgId,
-              genres,
-              background: steamData?.background ?? rawgData?.background_image ?? (g.appid ? steamHeaderUrl(g.appid) : g.background),
-              enriched: true,
-              isNonGame: Boolean(steamData?.type && steamData.type !== "game"),
-            }
-          : g
-      ));
+    // Second pass: fetch RAWG cover art (primary) and fallback genres in small batches
+    const CONCURRENCY = 4;
+    for (let i = 0; i < entries.length; i += CONCURRENCY) {
+      const batch = entries.slice(i, i + CONCURRENCY);
+      const batchUpdates = new Map();
+      await Promise.all(
+        batch.map(async (entry) => {
+          const s = entry.appid ? steamMap[entry.appid] : null;
+          const steamData = s?.found ? s : null;
+          const rawgData = await rawgFallback(entry.title);
+          const steamGenres = steamData?.genres ?? [];
+          const rawgGenres = (rawgData?.genres ?? []).map((x) => x.slug);
+          const genres = steamGenres.length ? steamGenres : (rawgGenres.length ? rawgGenres : (entry.genres ?? []));
+          const background =
+            rawgData?.background_image ??
+            steamData?.background ??
+            (entry.appid ? steamHeaderUrl(entry.appid) : entry.background);
+
+          batchUpdates.set(entry.id, {
+            rawgId: rawgData ? String(rawgData.id) : entry.rawgId,
+            genres,
+            background,
+            enriched: true,
+            isNonGame: Boolean(steamData?.type && steamData.type !== "game"),
+          });
+        })
+      );
+      if (batchUpdates.size > 0) {
+        setLibrary((prev) => prev.map((g) => batchUpdates.has(g.id) ? { ...g, ...batchUpdates.get(g.id) } : g));
+      }
+      if (i + CONCURRENCY < entries.length) {
+        await new Promise((r) => setTimeout(r, 150));
+      }
     }
   }
 
@@ -437,8 +449,10 @@ export default function App() {
   }
 
   async function enrichUnclassified() {
-    const unclassified = library.filter((g) => g.source === "steam" && (!g.genres || g.genres.length === 0));
-    await enrichEntries(unclassified);
+    const needsMatch = library.filter(
+      (g) => g.source === "steam" && (!g.genres || g.genres.length === 0 || !g.rawgId)
+    );
+    await enrichEntries(needsMatch);
   }
 
   function rateGame(id, rating) {
@@ -656,9 +670,8 @@ function AiRecCard({ rec, inLibrary, onAdd }) {
         {/* thumbnail, links to steam */}
         <a href={steamUrl} target="_blank" rel="noopener noreferrer" className="relative w-28 sm:w-36 shrink-0 overflow-hidden">
           <GameImage
-            src={rec.appid ? steamHeaderUrl(rec.appid) : g?.background_image}
+            src={g?.background_image}
             appid={rec.appid}
-            fallbackSrc={g?.background_image}
             alt={rec.title}
             className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
             placeholderClassName="w-full h-full min-h-25 bg-white/5 flex items-center justify-center text-3xl"
@@ -827,10 +840,10 @@ function LibraryTab({ library, totalHours, ratedCount, libraryIds, onAdd, onRate
         </div>
       )}
 
-      {/* nudge to match unclassified steam games */}
-      {library.some((g) => g.source === "steam" && (!g.genres || g.genres.length === 0)) && (
+      {/* nudge to match steam games missing rawg art or genres */}
+      {library.some((g) => g.source === "steam" && (!g.genres || g.genres.length === 0 || !g.rawgId)) && (
         <div className="rounded-xl bg-blue-600/10 border border-blue-500/20 px-4 py-3 text-sm text-blue-300 flex items-center justify-between gap-3">
-          <span>🔍 Some Steam games need to be matched to RAWG for genre data.</span>
+          <span>🔍 Some Steam games can be matched to RAWG for cover art &amp; genre data.</span>
           <button onClick={onEnrichUnclassified} className="shrink-0 rounded-lg bg-blue-600 hover:bg-blue-500 px-3 py-1.5 text-xs font-semibold text-white transition">
             Match Now
           </button>
