@@ -10,7 +10,6 @@ import {
 } from "./db.mjs";
 
 const MAX_LIBRARY_ITEMS = 2000;
-const STEAM_ID_RE = /^\d{17}$/;
 
 export default async function handler(req, res) {
   if (!applySecurity(req, res, { methods: "GET, POST, OPTIONS", rateLimit: 60, windowMs: 60_000 })) {
@@ -29,23 +28,6 @@ export default async function handler(req, res) {
         getFullState(userId),
         getAccountProfile(userId),
       ]);
-
-      // Seamless one-time migration: if new Clerk account has no saved library yet
-      // and client passes their existing Steam ID, pull their legacy Steam state.
-      const legacySteamId = req.query.legacySteamId;
-      if (state.library.length === 0 && legacySteamId && STEAM_ID_RE.test(String(legacySteamId))) {
-        const legacy = await getFullState(String(legacySteamId));
-        if (legacy.library.length > 0) {
-          return res.status(200).json({
-            library: legacy.library,
-            preferences: legacy.preferences,
-            steamProfiles: account.steamProfiles,
-            gogProfiles: account.gogProfiles,
-            xboxProfiles: account.xboxProfiles,
-            migratedFromSteam: true,
-          });
-        }
-      }
 
       return res.status(200).json({
         library: state.library,

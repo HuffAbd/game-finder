@@ -3,36 +3,63 @@
 </p>
 
 <p align="center">
-  <strong>AI-powered video game recommendations tailored to your Steam library, playtime, ratings, and taste.</strong>
+  <strong>Full-stack AI game recommendation platform for Steam, Xbox, and GOG libraries.</strong>
 </p>
 
 <p align="center">
-  <a href="https://gamefinder.uk/">Live Demo</a> ·
-  <a href="#features">Features</a> ·
+  <a href="https://www.gamefinder.uk/"><strong>Live Site (gamefinder.uk)</strong></a> ·
+  <a href="#key-features">Features</a> ·
+  <a href="#architecture--security">Architecture &amp; Security</a> ·
   <a href="#tech-stack">Tech Stack</a> ·
-  <a href="#getting-started">Getting Started</a> ·
-  <a href="#deployment">Deployment</a>
+  <a href="#local-setup">Local Setup</a>
 </p>
 
 ---
 
-## Features
+## Overview
 
-- **AI-Powered Recommendations (Gemini 3.5 Flash):** Analyses your rated games, high-playtime titles, genres, and play styles to suggest 10 personalised games with tailored explanations, tags, and confidence indicators.
-- **Steam Library Import & Sync:** Connect any public Steam profile via vanity URL or 17-digit SteamID64 to import owned games and playtime, with automatic edition deduplication (e.g., merging base + Enhanced/Definitive editions) and live Steam Store cover art.
-- **Manual Search & Tracking:** Search RAWG's database of 500k+ titles, add games manually, rate them 1–5 stars, edit hours played, and filter/sort your library.
-- **Cloud & Local Persistence:** Saves your library and preferences to **Turso (libSQL)** when connected to Steam, with instant `localStorage` fallback.
-- **Secure Serverless Architecture:** All third-party API keys (`Gemini`, `RAWG`, `Steam`, `Turso`) live strictly server-side inside Vercel Serverless Functions with origin-restricted CORS, input validation, and per-IP rate limiting — zero keys are exposed in the client bundle.
+**Game Finder** is a production web application that analyses a player's gaming history across **Steam**, **Xbox**, and **GOG** — combining playtime, 1–5★ ratings, preferred genres/subgenres, vibe & pacing, and dismissed titles — to generate personalised game recommendations using **Google Gemini 3.5 Flash**.
+
+Built with a React + Vite frontend and Vercel Serverless Functions backed by **Turso (libSQL)** and **Clerk** authentication, it supports both instant guest use (`localStorage`) and authenticated cross-device cloud sync.
+
+---
+
+## Key Features
+
+- **Context-Aware AI Recommendations (`Gemini 3.5 Flash`):**
+  - Splits ratings into **Loved (4–5★)**, **Mixed (3★)**, and **Disliked (1–2★)** signals alongside top unrated playtime.
+  - Supports collapsible **genre & subgenre** filters, **Vibe & Pacing** tags, **Play Style** preferences, and automatic/manual **Platform** filtering.
+  - Tracks **Past Picks** (so regenerating always produces fresh suggestions) and **Not Interested** dismissals (persisted as negative signals).
+  - Clicking any recommended game opens a **Storefront Chooser** for Steam, Epic Games, GOG, Xbox Store, PlayStation Store, and Nintendo eShop.
+- **Multi-Account Platform Sync (Steam, Xbox & GOG):**
+  - Connect multiple accounts per platform; duplicate titles across accounts on the same platform automatically **combine playtime** without double-counting on re-sync, while keeping cross-platform copies separate.
+  - Automatic edition deduplication (e.g., merging base + Enhanced/Definitive editions) and filtering of non-game extras (soundtracks, artbooks, digital goodies).
+  - Pulls live official platform cover art, direct storefront links, Xbox `MinutesPlayed` stats, and last-played timestamps with a configurable **1–20 year inactive game cleanup** tool.
+- **Large-Library Performance:**
+  - Incremental pagination (`Load more`), `React.memo` row rendering, instant client-side library search, and platform filter pills for smooth browsing across 500+ games.
+  - Vercel Edge caching (`s-maxage` + `stale-while-revalidate`) on Steam Store, RAWG, GOG, and Xbox endpoints.
+
+---
+
+## Architecture & Security
+
+- **Zero Client-Side Secrets:** All third-party API keys (`GEMINI_API_KEY`, `RAWG_API_KEY`, `STEAM_API`, `XBL_API_KEY`, `TURSO_TOKEN`, `CLERK_SECRET_KEY`) are accessed exclusively inside server-side Vercel Functions (`api/`).
+- **Authenticated Cloud Sync (`/api/user`):** Database reads and writes in Turso are strictly gated behind cryptographically verified **Clerk JWTs** (`@clerk/backend`), with atomic write transactions (`DELETE` + `INSERT` batching) to prevent duplicates and race conditions.
+- **API Hardening (`api/_security.mjs` & `vercel.json`):**
+  - Production-locked CORS allowlist (`gamefinder.uk`), per-IP sliding-window rate limiting, strict regex parameter validation, payload size caps, and HTTP security headers (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`).
 
 ---
 
 ## Tech Stack
 
-- **Frontend:** React 19, Vite 7, Tailwind CSS 4
-- **Backend:** Vercel Serverless Functions (`api/gemini.mjs`, `api/rawg.mjs`, `api/steam.mjs`, `api/db.mjs`, `api/_security.mjs`)
-- **AI:** Google Gemini API (`gemini-3.5-flash`)
-- **Game Data:** Steam Web API, Steam Store API, RAWG API
-- **Database:** Turso (`@libsql/client`)
+| Layer | Technologies |
+| :--- | :--- |
+| **Frontend** | React 19, Vite 7, Tailwind CSS 4 |
+| **Backend** | Vercel Serverless Functions (Node.js ES Modules) |
+| **Auth** | Clerk (`@clerk/react`, `@clerk/backend`) |
+| **Database** | Turso / libSQL (`@libsql/client`) |
+| **AI & APIs** | Google Gemini 3.5 Flash, Steam Web & Store API, OpenXBL (Xbox Live), GOG Public API, RAWG API |
+| **Observability & Hosting** | Vercel, Cloudflare DNS, Vercel Web Analytics & Speed Insights |
 
 ---
 
@@ -41,94 +68,60 @@
 ```text
 game-finder/
 ├── api/
-│   ├── _security.mjs   # Shared CORS allowlist, security headers & rate limiting
-│   ├── db.mjs          # Turso (libSQL) persistence & edition deduplication
-│   ├── gemini.mjs      # Server-side Gemini 3.5 Flash proxy
-│   ├── rawg.mjs        # Server-side RAWG proxy with edge caching
-│   └── steam.mjs       # Steam Web/Store API proxy & state sync endpoints
+│   ├── _security.mjs   # CORS allowlist, Clerk JWT verification, headers & rate limiting
+│   ├── db.mjs          # Lazy Turso client, schema migrations & atomic library sync
+│   ├── gemini.mjs      # Server-side Gemini 3.5 Flash JSON recommendation endpoint
+│   ├── gog.mjs         # GOG public profile library & playtime proxy
+│   ├── rawg.mjs        # RAWG search & metadata fallback proxy with edge caching
+│   ├── steam.mjs       # Read-only Steam Web & Store API proxy (batch details + search)
+│   ├── user.mjs        # Clerk-authenticated cloud sync endpoint
+│   └── xbox.mjs        # OpenXBL profile, title history & MinutesPlayed stats proxy
 ├── public/
-│   ├── logo-full.png   # Wordmark lockup
-│   └── logo-icon.png   # Favicon / app icon
+│   ├── logo-full.png   # Wordmark logo
+│   ├── logo-icon.png   # App icon / favicon
+│   ├── robots.txt      # Search engine crawl rules
+│   └── sitemap.xml     # XML sitemap
 ├── src/
 │   ├── App.jsx         # Main React application
 │   ├── index.css       # Tailwind CSS entry
-│   └── main.jsx        # React root
-├── index.html
-├── vercel.json         # HTTP security headers
+│   └── main.jsx        # React root (ClerkProvider, Analytics, SpeedInsights)
+├── index.html          # SEO metadata, Open Graph cards & JSON-LD schema
+├── vercel.json         # Global HTTP security headers
 └── package.json
 ```
 
 ---
 
-## Getting Started
+## Local Setup
 
 ### Prerequisites
+- **Node.js** 20+ and **npm**
+- **Vercel CLI** (`npm i -g vercel`) to run `/api/*` serverless functions locally
 
-- **Node.js** 18+ and **npm**
-- **Vercel CLI** (`npm i -g vercel`) — required locally to run the `/api/*` serverless functions alongside Vite
-- API keys for [Google AI Studio (Gemini)](https://aistudio.google.com/), [RAWG](https://rawg.io/apidocs), [Steam Web API](https://steamcommunity.com/dev/apikey), and a [Turso](https://turso.tech/) database
-
-### 1. Clone & Install
-
+### Run Locally
 ```bash
 git clone https://github.com/HuffAbd/game-finder.git
 cd game-finder
 npm install
-```
-
-### 2. Configure Environment Variables
-
-Create a `.env.local` file in the project root (gitignored by default):
-
-| Variable | Required | Description |
-| :--- | :---: | :--- |
-| `GEMINI_API_KEY` | Yes | Google Gemini API key (server-side only) |
-| `RAWG_API_KEY` | Yes | RAWG API key for game search & metadata fallback |
-| `STEAM_API` | Yes | Steam Web API key for profile & owned games |
-| `XBL_API_KEY` | Optional | [OpenXBL](https://xbl.io/) API key (free tier) for Xbox Gamertag library sync |
-| `TURSO_URL` | Yes | Turso database URL (`libsql://...`) |
-| `TURSO_TOKEN` | Yes | Turso database auth token |
-| `VITE_CLERK_PUBLISHABLE_KEY` | Optional | Clerk publishable key (`pk_...`) for user accounts & cloud sync |
-| `CLERK_SECRET_KEY` | Optional | Clerk secret key (`sk_...`, server-side only) for JWT verification |
-| `ALLOWED_ORIGIN` | Optional | Comma-separated extra CORS origins if self-hosting on a custom domain |
-
-> **Security Note:** Never prefix any of these variables with `VITE_`. All secrets are read exclusively inside `api/` serverless functions.
-
-### 3. Run Locally
-
-```bash
 vercel dev
 ```
 
-This runs both the Vite frontend and the `/api/*` serverless functions locally (usually at `http://localhost:3000`).
+### Environment Variables (`.env.local` / Vercel)
 
-### Scripts
-
-| Command | Description |
-| :--- | :--- |
-| `npm run dev` | Run Vite frontend only (without `/api/*` functions) |
-| `npm run build` | Production build to `dist/` |
-| `npm run lint` | Run ESLint |
-| `npm run preview` | Preview production build |
-
----
-
-## Deployment
-
-This project is designed for zero-config deployment on **Vercel**:
-
-1. Fork or import this repository in the [Vercel Dashboard](https://vercel.com/).
-2. Add the environment variables from the table above under **Settings → Environment Variables** (set them as **Secret**).
-3. Deploy — Vercel automatically builds the Vite frontend and deploys `api/*.mjs` as Serverless Functions.
-
----
-
-## Contributing
-
-Contributions, bug reports, and feature suggestions are welcome! Feel free to open an issue or submit a pull request.
+| Variable | Required | Scope | Description |
+| :--- | :---: | :---: | :--- |
+| `GEMINI_API_KEY` | Yes | Server | Google Gemini API key |
+| `RAWG_API_KEY` | Yes | Server | RAWG API key for search & metadata fallback |
+| `STEAM_API` | Yes | Server | Steam Web API key |
+| `TURSO_URL` | Yes | Server | Turso database URL (`libsql://...`) |
+| `TURSO_TOKEN` | Yes | Server | Turso database auth token |
+| `VITE_CLERK_PUBLISHABLE_KEY` | Optional | Client | Clerk publishable key (`pk_...`) for user accounts |
+| `CLERK_SECRET_KEY` | Optional | Server | Clerk secret key (`sk_...`) for JWT verification |
+| `XBL_API_KEY` | Optional | Server | OpenXBL API key for Xbox Gamertag sync |
+| `ALLOWED_ORIGIN` | Optional | Server | Extra CORS origin(s) if self-hosting |
 
 ---
 
 ## Author
 
-Built by **Huthaifa Abdullah** ([@HuffAbd](https://github.com/HuffAbd)).
+Built by **Huthaifa Abdullah** ([@HuffAbd](https://github.com/HuffAbd)) · [gamefinder.uk](https://www.gamefinder.uk/)

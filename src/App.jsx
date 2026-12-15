@@ -292,7 +292,7 @@ function getStorefrontLinks(title, appid) {
 }
 
 function getLibraryItemUrl(game) {
-  if (game.storeUrl) return game.storeUrl;
+  if (typeof game.storeUrl === "string" && /^https:\/\//i.test(game.storeUrl)) return game.storeUrl;
   const q = encodeURIComponent(cleanSearchTitle(game.title));
   if (game.source === "xbox") return `https://www.xbox.com/en-US/search?q=${q}`;
   if (game.source === "gog") return `https://www.gog.com/en/games?query=${q}`;
@@ -751,9 +751,7 @@ function AppContent({ auth }) {
       try {
         const token = await auth.getToken();
         if (!token || cancelled) return;
-        const primarySteamId = steamProfiles[0]?.steamid;
-        const legacyParam = primarySteamId ? `?legacySteamId=${encodeURIComponent(primarySteamId)}` : "";
-        const r = await fetch(`/api/user${legacyParam}`, {
+        const r = await fetch("/api/user", {
           headers: { Authorization: `Bearer ${token}` },
         });
         if (!r.ok || cancelled) return;

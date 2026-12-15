@@ -170,7 +170,7 @@ export async function saveLibrary(steamId, libraryArray) {
           source:        g.source ?? null,
           appid:         g.appid ?? null,
           is_non_game:   g.isNonGame ? 1 : 0,
-          store_url:     g.storeUrl ?? null,
+          store_url:     (typeof g.storeUrl === 'string' && /^https:\/\//i.test(g.storeUrl)) ? g.storeUrl : null,
           last_played:   g.lastPlayed ?? null,
         },
       };
