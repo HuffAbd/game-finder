@@ -20,18 +20,19 @@ export async function verifyClerkUser(req) {
 }
 
 function getAllowedOrigins() {
+  const isProd = process.env.VERCEL_ENV === "production";
   const origins = new Set([
-    "https://game-finder-weld.vercel.app",
-    "http://localhost:5173",
-    "http://localhost:3000",
-    "http://127.0.0.1:5173",
-    "http://127.0.0.1:3000",
+    "https://gamefinder.uk",
+    "https://www.gamefinder.uk",
   ]);
-  if (process.env.VERCEL_URL) {
-    origins.add(`https://${process.env.VERCEL_URL}`);
-  }
-  if (process.env.VERCEL_PROJECT_PRODUCTION_URL) {
-    origins.add(`https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`);
+  if (!isProd) {
+    origins.add("http://localhost:5173");
+    origins.add("http://localhost:3000");
+    origins.add("http://127.0.0.1:5173");
+    origins.add("http://127.0.0.1:3000");
+    if (process.env.VERCEL_URL) {
+      origins.add(`https://${process.env.VERCEL_URL}`);
+    }
   }
   if (process.env.ALLOWED_ORIGIN) {
     for (const o of process.env.ALLOWED_ORIGIN.split(",")) {
