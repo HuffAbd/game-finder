@@ -121,7 +121,18 @@ function buildImageCandidates(src, appid, fallbackSrc) {
       candidates.push(url);
     }
   };
-  push(src);
+  // Auto-repair legacy GOG URLs that had an invalid _product_tile_398.jpg suffix appended
+  if (typeof src === "string" && src.includes("_product_tile_398.jpg")) {
+    const stripped = src.replace(/_product_tile_398\.jpg$/i, "");
+    if (/\.(jpe?g|png|webp)(\?|$)/i.test(stripped)) {
+      push(stripped);
+    } else {
+      push(`${stripped}_product_card_v2_mobile_slider_639.jpg`);
+      push(`${stripped}.jpg`);
+    }
+  } else {
+    push(src);
+  }
   if (appid) {
     push(`https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${appid}/header.jpg`);
     push(`https://cdn.akamai.steamstatic.com/steam/apps/${appid}/header.jpg`);
