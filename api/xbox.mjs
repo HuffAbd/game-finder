@@ -70,8 +70,6 @@ export default async function handler(req, res) {
       const variants = gt.includes("#") ? [gt, gt.replace("#", "")] : [gt];
       let profile = null;
       let authFailed = false;
-      let lastStatus = null;
-      let lastDetail = "";
 
       for (const candidate of variants) {
         const enc = encodeURIComponent(candidate);
@@ -82,38 +80,28 @@ export default async function handler(req, res) {
         ]) {
           try {
             const r = await fetch(url, { headers });
-            lastStatus = r.status;
             if (r.status === 401 || r.status === 403) {
               authFailed = true;
               continue;
             }
-            const text = await r.text();
-            if (!r.ok) {
-              lastDetail = text.slice(0, 120);
-              continue;
-            }
-            const data = JSON.parse(text);
+            if (!r.ok) continue;
+            const data = await r.json().catch(() => null);
             const parsed = extractXboxProfile(data, gt);
             if (parsed) {
               profile = parsed;
               break;
             }
-            const inner = data?.content && typeof data.content === "object" ? data.content : data;
-            lastDetail = `Unexpected shape: ${Object.keys(inner ?? {}).join(",")}`;
-          } catch (e) {
-            lastDetail = e.message || "fetch error";
-          }
+          } catch { /* try next endpoint */ }
         }
         if (profile) break;
       }
 
       if (!profile) {
-        console.warn("Xbox profile lookup failed:", { gt, authFailed, lastStatus, lastDetail });
         if (authFailed) {
-          return res.status(502).json({ error: "OpenXBL rejected the API key (401/403). Double-check XBL_API_KEY in Vercel." });
+          return res.status(502).json({ error: "Xbox service authentication failed." });
         }
         return res.status(404).json({
-          error: `Xbox Gamertag not found (OpenXBL ${lastStatus ?? "error"}: ${lastDetail || "no match"}).`,
+          error: "Xbox Gamertag not found. Double-check the spelling and try again.",
         });
       }
       return res.status(200).json(profile);
